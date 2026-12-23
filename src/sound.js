@@ -16,14 +16,26 @@ export function pieces(b, list) {
   chans(b).forEach((d, c) => { let at = 0; for (const [a, z] of list) { out.copyToChannel(d.subarray(a, z), c, at); at += z - a; } });
   return out;
 }
+// How much of each channel of surround sound goes to the left: front left and right, center, bass, then the sides or the back.
+// The right is the mirror of it. As in the standard (ITU-R BS.775), the bass channel stays out.
+const H = Math.SQRT1_2, LEFT = { 3: [1, 0, H], 4: [1, 0, H, 0], 5: [1, 0, H, H, 0], 6: [1, 0, H, 0, H, 0], 7: [1, 0, H, 0, 0.5, H, 0], 8: [1, 0, H, 0, H, 0, H, 0] };
+const RIGHT = { 3: [0, 1, H], 4: [0, 1, 0, H], 5: [0, 1, H, 0, H], 6: [0, 1, H, 0, 0, H], 7: [0, 1, H, 0, 0.5, 0, H], 8: [0, 1, H, 0, 0, H, 0, H] };
 export function toChannels(b, n) {
   if (b.numberOfChannels === n) return b;
   const out = audioBuffer(n, b.length, b.sampleRate), ch = n === 1 ? [mono(b)] : chans(b);
-  for (let c = 0; c < n; c++) out.copyToChannel(ch[c % ch.length], c);
+  if (n !== 2 || !LEFT[ch.length]) { for (let c = 0; c < n; c++) out.copyToChannel(ch[c % ch.length], c); return out; }
+  [LEFT, RIGHT].forEach((part, c) => { const to = out.getChannelData(c); part[ch.length].forEach((k, j) => { if (k) for (let i = 0; i < to.length; i++) to[i] += ch[j][i] * k; }); });
+  const top = peak(out); if (top > 1) for (const d of chans(out)) for (let i = 0; i < d.length; i++) d[i] /= top;
   return out;
 }
 // Reads the samples as if they were recorded at another rate. The decoder resamples far better than playbackRate does.
-export const reread = async (b, from, to = b.sampleRate) => (from === to ? b : new OfflineAudioContext(1, 1, to).decodeAudioData(await wav({ numberOfChannels: b.numberOfChannels, length: b.length, sampleRate: Math.round(from), getChannelData: (c) => b.getChannelData(c) }, 'x.wav').arrayBuffer()));
+export async function reread(b, from, to = b.sampleRate) {
+  if (from === to) return b;
+  // The decoder refuses very low and very high rates. Only the ratio counts, so both are moved into its range together.
+  const k = clamp(from, 8000, 192000) / from, r = await new OfflineAudioContext(1, 1, to * k).decodeAudioData(await wav({ numberOfChannels: b.numberOfChannels, length: b.length, sampleRate: Math.round(from * k), getChannelData: (c) => b.getChannelData(c) }, 'x.wav').arrayBuffer());
+  if (k === 1) return r;
+  const out = audioBuffer(r.numberOfChannels, r.length, to); chans(r).forEach((d, c) => out.copyToChannel(d, c)); return out;
+}
 export const faster = (b, speed) => reread(b, b.sampleRate * speed);
 
 // Changes the length and keeps the pitch: overlapping windows, each moved to where it fits the one before best (WSOLA).

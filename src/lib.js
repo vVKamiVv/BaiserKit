@@ -299,19 +299,24 @@ export async function gif(frames, { delay = 200, loop = true, name = 'animation.
   enc.finish();
   return file(enc.bytes(), name);
 }
-export async function gifFrames(f) {
-  const dec = new ImageDecoder({ data: await f.arrayBuffer(), type: f.type || 'image/gif' });
-  await dec.tracks.ready;
-  await dec.completed;
-  const out = [];
-  for (let i = 0; i < dec.tracks.selectedTrack.frameCount; i++) {
-    const { image } = await dec.decode({ frameIndex: i });
-    const c = canvas(image.displayWidth, image.displayHeight);
-    c.getContext('2d').drawImage(image, 0, 0);
-    out.push({ canvas: c, delay: (image.duration ?? 100_000) / 1000 });
-    image.close();
-  }
-  return out;
+export async function gifFrames(f, signal) {
+  const out = []; let dec, total = 0;
+  try {
+    dec = new ImageDecoder({ data: await f.arrayBuffer(), type: { apng: 'image/png', png: 'image/png', webp: 'image/webp', avif: 'image/avif' }[ext(f.name)] ?? 'image/gif' });
+    await dec.tracks.ready;
+    await dec.completed;
+    for (let i = 0; i < dec.tracks.selectedTrack.frameCount && !signal?.aborted; i++) {
+      const { image } = await dec.decode({ frameIndex: i });
+      try {
+        // All pictures are kept in memory, with 4 bytes for a pixel.
+        if ((total += image.displayWidth * image.displayHeight) > 5e8) fail(`"${f.name}" has too many pictures to take apart at once. Make it smaller or shorter first.`);
+        const c = canvas(image.displayWidth, image.displayHeight);
+        c.getContext('2d').drawImage(image, 0, 0);
+        out.push({ canvas: c, delay: (image.duration ?? 100_000) / 1000 });
+      } finally { image.close(); }
+    }
+    return out;
+  } catch (e) { if (e instanceof UserError) throw e; return fail(`"${f.name}" could not be read as a moving picture. It may be damaged.`); } finally { dec?.close(); }
 }
 // Runs fn over every pixel. fn gets (r, g, b, a, x, y) and returns [r, g, b] or [r, g, b, a].
 export function pixels(c, fn) {

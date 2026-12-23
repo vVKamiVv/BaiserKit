@@ -1,4 +1,4 @@
-// Damaged and hostile files, and private things that must really be gone. A third file, so that it can run beside exact.js.
+// Damaged and hostile files, private things that must really be gone, and sound, pictures and cameras at their limits. A third file, so that it can run beside exact.js.
 (async () => {
   const { call, sample, filesOf, L } = T, out = [], { is, words, says, refuses } = T.checks(out);
   const put = (path, body) => Object.assign(L.file(body, path.split('/').pop()), { path });
@@ -109,6 +109,44 @@
     const paper = async (f) => { const d = await L.editPdf(filesOf(await call('images-to-pdf', { files: [f] }))[0]), { width, height } = d.getPage(0).getSize(); return `${width}×${height}`; };
     await is('A turned photo as a PDF', paper(await sample('jpg')), '450×600'); await is('A PNG that is called JPG', paper(L.file(await sample('png'), 'x.jpg')), '480×315');
     await is('Finding İ', (async () => { const { ranges } = await import('/studios/pdfview.js'), el = L.h('div', {}, 'İİİ İstanbul, ', L.h('span', {}, 'Ankara')); return [ranges(el, 'istanbul'), ranges(el, 'ANKARA')].map((l) => l.join()).join(); })(), 'İstanbul,Ankara');
+  }
+
+  /* ---------- pictures ---------- */
+  {
+    const fx = await import('/fx.js'), px = (c, x, y) => [...L.g2d(c).getImageData(x, y, 1, 1).data], box = (w, h, [x, y, a, b], fill) => { const c = L.canvas(w, h), g = c.getContext('2d'); g.fillStyle = fill; g.fillRect(x, y, a, b); return c; };
+    const moved = fx.motionBlur(box(60, 20, [20, 0, 20, 20], '#c86432'), 20, 0), row = L.range(60, (x) => px(moved, x, 10)[3]);
+    await is('Motion blur is the same on both sides', row.every((a, x) => Math.abs(a - row[59 - x]) < 8) && Math.max(...row) > 240 && row[20] > 100 && row[20] < 155 && row[5] === 0, true);
+    await is('Motion blur keeps the color', px(moved, 22, 10).slice(0, 3).every((x, i) => Math.abs(x - [200, 100, 50][i]) < 4), true);
+    const full = L.canvas(50, 30, '#336699'); for (const [name, c] of [['Motion', fx.motionBlur(full, 40, 30)], ['Zoom', fx.zoomBlur(full, 30)], ['Plain', fx.blur(full, 9)]]) await is(`${name} blur keeps the edges`, [[0, 0], [49, 29], [25, 0]].map(([x, y]) => px(c, x, y)).filter((p) => p.some((q, i) => Math.abs(q - [51, 102, 153, 255][i]) > 3)).join(' '), '');
+    const long = fx.blur(L.canvas(16384, 40, '#336699'), 30); await is('Blur of the widest picture', [long.width, px(long, 0, 0)[3], px(long, 16383, 39)[3]].join(), '16384,255,255');
+    const clear = async (a) => L.encode(box(40, 40, [0, 0, 40, 40], `rgba(200, 0, 0, ${a})`), 'png', 100, 'c');
+    await says('Pictures that differ only in what is clear', 'image-compare', { a: await clear(1), b: await clear(0.3), how: 'diff', t: 8 }, '"Pixels that differ":"100%"');
+    await refuses('A damaged GIF', async () => call('gif-frames', { f: L.file((await L.bytesOf(await sample('gif'))).slice(0, 5), 'x.gif'), step: 1 }));
+    await is('A moving picture by its ending', L.gifFrames(L.file(await sample('png'), 'x.apng')).then((l) => l.length), 1);
+    const { keys } = await import('/studios/layers.js'), pad = L.h('div', {}), done = []; for (const n of [1, 2]) keys(pad, { undo: () => done.push(n) }, {}); const press = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }), key = pad.appendChild(L.h('b')); key.dispatchEvent(press); await is('One undo for one key', done.join(), '2');
+  }
+
+  /* ---------- sound ---------- */
+  {
+    const Snd = await import('/sound.js'), { tagLoop } = await import('/loops.js'), tone = (ch, n, rate) => { const b = L.audioBuffer(ch, n, rate); for (let c = 0; c < ch; c++) b.getChannelData(c).forEach((_, i, d) => { d[i] = Math.sin(i / 9) * 0.5; }); return b; };
+    const six = L.audioBuffer(6, 100, 48000); six.getChannelData(2).fill(0.5); six.getChannelData(3).fill(0.9); six.getChannelData(5).fill(0.4); const two = Snd.toChannels(six, 2);
+    await is('Speech in the center of surround sound', [0, 1].map((c) => two.getChannelData(c)[50].toFixed(3)).join(), '0.354,0.636');
+    const loudest = L.audioBuffer(6, 10, 48000); L.range(6, (c) => loudest.getChannelData(c).fill(1)); await is('Surround sound that would be too loud', Snd.peak(Snd.toChannels(loudest, 2)).toFixed(3), '1.000');
+    for (const [rate, by] of [[8000, 0.25], [96000, 8], [44100, 2]]) { const b = await Snd.faster(tone(2, rate, rate), by); await is(`Speed ${by} at ${rate} Hz`, [b.sampleRate, b.numberOfChannels, Math.abs(b.length - rate / by) < 60, Snd.rms(b) > 0.3].join(), `${rate},2,true,true`); }
+    const flac = (l) => cat('fLaC', l), vorbis = (n) => cat([4, 0, 0, 12], [0, 0, 0, 0], [n, 0, 0, 0], [255, 255, 255, 255]);
+    for (const [name, b] of [['no last part', flac([0, 0, 0, 0])], ['a part that is cut off', flac([128, 0, 9, 9, 1])], ['a comment without an end', cat(flac([]), [132], vorbis(1).slice(1))], ['a short OGG', cat('OggS', [0, 2])]]) await is(`Loop tags in a file with ${name}`, await quick(`Loop tags in a file with ${name}`, () => tagLoop(b, 0, 9)), null);
+  }
+
+  /* ---------- cameras, with a drawn picture in place of one ---------- */
+  {
+    const md = navigator.mediaDevices, real = md.getUserMedia, asked = []; md.getUserMedia = () => new Promise((ok) => { const c = L.canvas(64, 48, '#fff'), s = c.captureStream(5); asked.push({ s, ok: () => ok(s) }); });
+    const on = () => asked.filter((x) => x.s.getTracks().some((t) => t.readyState === 'live')).length, root = document.body.appendChild(L.h('div')), press = (t) => [...root.querySelectorAll('button')].find((b) => b.textContent === t)?.click(), allow = async () => { asked.forEach((x) => x.ok()); await T.wait(80); };
+    try {
+      const { scanner } = await import('/studios/scanner.js'), R = await import('/studios/recorder.js');
+      let leave = scanner(root); press('Use the camera'); press('Use the camera'); await is('One click, one camera', asked.length, 1); leave(); await allow(); await is('A camera that comes after the page was left', on(), 0);
+      root.replaceChildren(); asked.length = 0; leave = R.webcamPhoto(root); press('Turn the camera on'); press('Turn the camera on'); await allow(); await is('Two clicks leave one camera on', on(), 1); leave(); await is('Leaving turns it off', on(), 0);
+      root.replaceChildren(); asked.length = 0; leave = R.voiceRecorder(root); for (let i = 0; i < 40 && !press('Start') && !asked.length; i++) await T.wait(50); press('Start'); await is('A recorder starts once', asked.length, 1); leave(); await allow(); await is('A recorder that was left', on(), 0);
+    } finally { md.getUserMedia = real; asked.forEach((x) => x.s.getTracks().forEach((t) => t.stop())); root.remove(); }
   }
 
   return out;

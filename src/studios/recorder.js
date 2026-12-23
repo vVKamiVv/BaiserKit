@@ -19,14 +19,15 @@ function meter(stream) {
 function recorder({ kind, setup, finish }) {
   return (root) => {
     const box = h('div', { class: 'studio' }), view = h('div', { class: 'canvas-wrap' }), face = h('div', { class: 'clock-face', style: { fontSize: '2.6rem' } }, '00:00'), done = h('div', { class: 'files' }), err = h('div', { class: 'error', hidden: true, role: 'alert' }), bar = h('div', { class: 'bar' });
-    let stream, rec, chunks = [], began = 0, passed = 0, timer, lv, closers = [], gone = false;
+    let stream, rec, chunks = [], began = 0, passed = 0, timer, lv, closers = [], gone = false, opening = false;
     const urls = [];
     const fail = (e) => { if (!(e instanceof UserError) && !e.name?.startsWith('Not')) console.error(e); err.textContent = why(e); err.hidden = false; };
     const shut = () => { clearInterval(timer); lv?.stop(); stream?.getTracks().forEach((t) => t.stop()); closers.forEach((f) => f()); closers = []; stream = rec = lv = null; };
     const total = () => passed + (rec?.state === 'recording' ? performance.now() - began : 0);
     const idle = () => { view.replaceChildren(h('div', { class: 'muted', style: { padding: '2rem' } }, 'Not recording')); face.textContent = '00:00'; face.classList.remove('ring'); bar.replaceChildren(...opts.controls, btn('Start', start, { class: 'btn main' })); };
     async function start() {
-      err.hidden = true;
+      if (opening) return; // a second click would open the camera twice
+      err.hidden = true; opening = true;
       try {
         stream = await opts.open(closers);
         if (!stream) return;
@@ -46,7 +47,7 @@ function recorder({ kind, setup, finish }) {
         timer = setInterval(() => { face.textContent = clock(Math.floor(total() / 1000)); }, 200);
         const pause = btn('Pause', () => { if (rec.state === 'recording') { passed = total(); rec.pause(); pause.textContent = 'Go on'; } else { rec.resume(); began = performance.now(); pause.textContent = 'Pause'; } });
         bar.replaceChildren(btn('Stop', stop, { class: 'btn main' }), pause);
-      } catch (e) { shut(); idle(); fail(e); }
+      } catch (e) { shut(); idle(); fail(e); } finally { opening = false; }
     }
     function stop() { if (!rec || rec.state === 'inactive') return; passed = total(); rec.stop(); }
     async function add(blob, len) {
@@ -109,19 +110,19 @@ export const voiceRecorder = recorder({ kind: 'voice', finish: async (blob, name
 
 export function webcamPhoto(root) {
   const video = h('video', { muted: true, autoplay: true, playsInline: true, style: { maxWidth: '100%', maxHeight: '60vh' } }), err = h('div', { class: 'error', hidden: true, role: 'alert' }), done = h('div', { class: 'files' }), mirror = h('input', { type: 'checkbox', checked: true }), wait = h('select', { 'aria-label': 'Countdown' }, [0, 3, 5, 10].map((n) => h('option', { value: n }, n ? `After ${n} s` : 'At once'))), count = h('div', { class: 'clock-face ring', style: { position: 'absolute' }, 'aria-live': 'assertive' });
-  let stream, gone = false; const urls = [];
+  let stream, gone = false, last = 0; const urls = [];
   const flipView = () => { video.style.transform = mirror.checked ? 'scaleX(-1)' : ''; };
   mirror.onchange = flipView; flipView();
   const cam = h('select', { 'aria-label': 'Camera', hidden: true, onchange: () => start() });
   async function start() {
-    stream?.getTracks().forEach((t) => t.stop());
+    const mine = ++last; stream?.getTracks().forEach((t) => t.stop());
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: cam.value ? { exact: cam.value } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-      if (gone) { stream.getTracks().forEach((t) => t.stop()); return; }
-      video.srcObject = stream; err.hidden = true;
+      const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: cam.value ? { exact: cam.value } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      if (gone || mine !== last) { s.getTracks().forEach((t) => t.stop()); return; }
+      stream = s; video.srcObject = stream; err.hidden = true;
       const list = await devices('videoinput');
       if (list.length > 1 && !cam.options.length) { cam.append(...list.map((d) => h('option', { value: d.deviceId }, d.label))); cam.hidden = false; }
-    } catch (e) { err.textContent = why(e); err.hidden = false; }
+    } catch (e) { if (mine === last) { err.textContent = why(e); err.hidden = false; } }
   }
   async function shoot() {
     if (!video.videoWidth) { toast('The camera is off'); return; }

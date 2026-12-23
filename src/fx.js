@@ -37,25 +37,35 @@ export const FILTERS = [['', 'None', ''], ['vivid', 'Vivid', 'saturate(1.5) cont
 export const preset = (c, id, k = 1) => { const f = FILTERS.find((x) => x[0] === id)?.[2]; return f ? mix(c, filtered(c, f), k) : clone(c); };
 
 /* ---------- blur and detail ---------- */
-export function blur(c, r) {
-  if (!(r > 0)) return clone(c);
-  // The outermost pixels are stretched outwards first. Otherwise the edges fade to transparent.
-  const p = Math.ceil(r * 3), w = c.width, h = c.height, big = canvas(w + 2 * p, h + 2 * p), g = big.getContext('2d');
+// The outermost pixels are stretched outwards by p. Otherwise the edges would fade to transparent.
+function stretched(c, p) {
+  const w = c.width, h = c.height, big = canvas(w + 2 * p, h + 2 * p), g = big.getContext('2d');
   g.imageSmoothingEnabled = false;
   const X = [[0, 1, 0, p], [0, w, p, w], [w - 1, 1, p + w, p]], Y = [[0, 1, 0, p], [0, h, p, h], [h - 1, 1, p + h, p]];
   for (const [sx, sw, dx, dw] of X) for (const [sy, sh, dy, dh] of Y) g.drawImage(c, sx, sy, sw, sh, dx, dy, dw, dh);
-  const out = canvas(w, h), o = out.getContext('2d');
+  return big;
+}
+// How far a picture can be stretched before it is too big for a canvas.
+const room = (c, p) => { const w = c.width, h = c.height; return clamp(Math.ceil(p), 0, Math.max(0, Math.floor(Math.min((16384 - Math.max(w, h)) / 2, (Math.sqrt((w - h) ** 2 + 4 * 2.68e8) - w - h) / 4)))); };
+export function blur(c, r) {
+  if (!(r > 0)) return clone(c);
+  const p = room(c, r * 3), out = canvas(c.width, c.height), o = out.getContext('2d');
   o.filter = `blur(${r}px)`;
-  o.drawImage(big, -p, -p);
+  o.drawImage(stretched(c, p), -p, -p);
+  if (p < r * 3) { o.filter = 'none'; o.globalCompositeOperation = 'destination-over'; o.drawImage(c, 0, 0); } // no room: the picture itself fills the faded edge
   return out;
 }
-// Averages many shifted copies. move(g, t) places copy t, from -0.5 to 0.5.
-function smear(c, n, move) {
-  const out = clone(c), g = out.getContext('2d');
-  for (let i = 1; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - 0.5); g.drawImage(c, 0, 0); g.restore(); }
+// The average of many shifted copies. move(g, t) places copy t, from -0.5 to 0.5. With 8 bits a color, the many thin copies
+// would add up to visible steps.
+function smear(c, want, move, p = 0) {
+  const n = [3, 5, 15, 17, 51, 85].find((x) => x >= want) ?? 85; // the browser rounds globalAlpha to 255ths, and only these add up to 1
+  const all = canvas(c.width, c.height), g = all.getContext('2d', { colorType: 'float16' }), from = p ? stretched(c, p) : c, out = canvas(c.width, c.height);
+  g.globalCompositeOperation = 'lighter'; g.globalAlpha = 1 / n;
+  for (let i = 0; i < n; i++) { g.save(); move(g, i / (n - 1) - 0.5); g.drawImage(from, -p, -p); g.restore(); }
+  out.getContext('2d').drawImage(all, 0, 0);
   return out;
 }
-export const motionBlur = (c, len, deg) => { const a = (deg * Math.PI) / 180; return smear(c, clamp(Math.round(len), 2, 80), (g, t) => g.translate(Math.cos(a) * len * t, Math.sin(a) * len * t)); };
+export const motionBlur = (c, len, deg) => { const a = (deg * Math.PI) / 180; return smear(c, clamp(Math.round(len), 2, 80), (g, t) => g.translate(Math.cos(a) * len * t, Math.sin(a) * len * t), room(c, len / 2 + 1)); };
 export const zoomBlur = (c, k) => smear(c, 32, (g, t) => { const s = 1 + ((t + 0.5) * k) / 100; g.translate(c.width / 2, c.height / 2); g.scale(s, s); g.translate(-c.width / 2, -c.height / 2); });
 export function sharpen(c, amount, r = 1.2) {
   const B = data(blur(c, r)).data; let i = -4;

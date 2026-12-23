@@ -70,12 +70,12 @@ export function history(get, set) {
 }
 // Ctrl+Z, Ctrl+Y and Delete for a whole studio, but not while someone types.
 export function keys(root, hist, b) {
-  root.addEventListener('keydown', (e) => {
+  root.onkeydown = (e) => { // replaces the one of the picture before
     if (e.target.matches('textarea, input:not([type=range]):not([type=checkbox]):not([type=color]), select')) return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === 'z' && !e.shiftKey) hist.undo(); else if (e.ctrlKey && (k === 'y' || k === 'z')) hist.redo(); else if (e.ctrlKey && k === 'd') b.duplicate(); else if (k === 'delete' || k === 'backspace') b.remove(); else return;
     e.preventDefault();
-  });
+  };
 }
 
 /* ---------- the board ---------- */

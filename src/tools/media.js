@@ -67,7 +67,7 @@ async function remake(f, ctx, { video, audio, trim, kind = kindOf(f), tail = '-e
   const s = await source(f, 'video'), { m, input } = s, [w, ht] = await shape(s.video), notes = [];
   if (video && !video.discard) {
     video = { width: even(video.crop?.width ?? w), height: even(video.crop?.height ?? ht), fit: 'fill', quality: new m.Quality('high'), ...video };
-    if (kind === 'mp4' && !(await m.canEncodeVideo('avc', { width: video.width, height: video.height }))) { kind = 'webm'; notes.push(FALLBACK); }
+    if (kind === 'mp4' && !(await m.canEncodeVideo('avc', { width: video.width, height: video.height }))) { kind = 'webm'; notes.push(FALLBACK); if (audio?.codec === 'aac') audio = { ...audio, codec: 'opus' }; }
     video.codec = kind === 'mp4' ? 'avc' : 'vp9';
   }
   // MP4 can hold any sound, but most players only expect AAC or MP3 in it.
@@ -302,7 +302,7 @@ V('video-compress', 'Compress Video', 'Smaller video files, by quality or to a s
     if (!r || r.file.size <= limit) break;
     rate *= (limit / r.file.size) * 0.95;
   }
-  if (r) r.notes.push(WAS(r), r.file.size > limit ? 'It did not get small enough. Choose a smaller picture size.' : null);
+  if (r) r.notes.push(WAS(r), voice && voice < 96_000 && ext(r.file.name) === 'mp4' ? 'The sound is Opus, which still sounds good at this size. Some older players play an MP4 with it without sound.' : null, r.file.size > limit ? 'It did not get small enough. Choose a smaller picture size.' : null);
   return give(r);
 }, 'smaller shrink reduce size discord email', { go: 'Compress' });
 V('video-resize', 'Resize Video', 'A new picture size', { p: pick('Size', [...TALL, ['own', 'Own size']], '720'), w: numb('Width (px)', 1280, { min: 16, max: 7680, step: 1, optional: true, when: (v) => v.p === 'own' }), h: numb('Height (px)', NaN, { min: 16, max: 4320, step: 1, optional: true, hint: 'Leave one empty to keep the shape.', when: (v) => v.p === 'own' }), fit: pick('If the shape differs', [['contain', 'Add black bars'], ['cover', 'Cut the edges'], ['fill', 'Stretch']], 'contain', { when: (v) => v.p === 'own' && v.w && v.h }) }, async (v, ctx) => {
@@ -338,17 +338,19 @@ V('video-speed', 'Change Video Speed', 'Slow motion or time-lapse', { x: slide('
   }
   await out.start();
   // Both tracks at once: the file is written in time order, so one alone would wait for the other.
-  const talk = sound?.();
-  let next = 0;
+  const talk = sound?.(); talk?.catch(() => {}); // after a cancel nobody waits for it
+  let next = 0, at = null, end = 0; // a picture is written when the next one comes, because only then its length is known
   for await (const p of new m.CanvasSink(s.video, { ...dims, fit: 'fill', poolSize: 2 }).canvases()) {
     if (ctx.signal.aborted) { await out.cancel(); return null; }
     first ??= p.timestamp;
-    const t = (p.timestamp - first) / v.x;
+    const t = (p.timestamp - first) / v.x; end = t + p.duration / v.x;
     if (t < next) continue; // more than 60 pictures per second help nobody
     next = t + 1 / 60 - 0.001;
-    g.drawImage(p.canvas, 0, 0); await pic.add(t, p.duration / v.x);
+    if (at !== null) await pic.add(at, t - at);
+    g.drawImage(p.canvas, 0, 0); at = t;
     ctx.progress(0.25 + ((p.timestamp - first) / s.length) * 0.75, 'Writing the video…');
   }
+  if (at !== null) await pic.add(at, Math.max(end - at, 0.001));
   pic.close(); await talk; await out.finalize();
   const r = file(out.target.buffer, `${base(v.f.name)}-${v.x}x.${kind}`); r.info = clock(s.length / v.x);
   return parts(r, kindOf(v.f) === 'mp4' && !mp4 ? FALLBACK : null);

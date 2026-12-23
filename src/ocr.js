@@ -14,7 +14,7 @@ async function startEnglish() {
 async function english(src) {
   const client = await (engine ??= startEnglish().catch((e) => { engine = null; throw e; }));
   // Small letters are read far better at twice the size. Very big pictures would need too much memory.
-  const px = src.width * src.height, k = px < 1.5e6 ? 2 : Math.min(1, Math.sqrt(3e7 / px)), c = canvas(src.width * k, src.height * k, '#fff'), g = g2d(c);
+  const px = src.width * src.height, k = px < 1.5e6 ? Math.min(2, 16384 / Math.max(src.width, src.height)) : Math.min(1, Math.sqrt(3e7 / px)), c = canvas(src.width * k, src.height * k, '#fff'), g = g2d(c);
   g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, c.width, c.height);
   await client.loadImage(g.getImageData(0, 0, c.width, c.height));
   try { return (await client.getText()).replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(); } finally { await client.clearImage(); }

@@ -22,7 +22,7 @@ function kind(s) {
 }
 
 export function scanner(root, { files = [] } = {}) {
-  let stream = null, timer = 0;
+  let stream = null, timer = 0, gone = false;
   const out = h('div', { class: 'studio', role: 'status' });
   const video = h('video', { muted: true, playsInline: true, hidden: true, style: { width: '100%', background: '#000' } });
   const found = (s) => out.replaceChildren(h('div', { class: 'note' }, kind(s)), h('pre', { class: 'text-out big' }, s), textBar(s, 'code.txt'));
@@ -45,13 +45,16 @@ export function scanner(root, { files = [] } = {}) {
   };
   const cam = btn('Use the camera', async () => {
     if (stream) { stop(); return; }
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); } catch { err('No camera could be used. Check that one is connected and that Windows allows desktop apps to use it.'); return; }
-    video.srcObject = stream; video.hidden = false; await video.play(); cam.textContent = 'Stop the camera'; look();
+    cam.disabled = true; // a second click would open the camera twice
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); if (gone) { stop(); return; }
+      video.srcObject = stream; video.hidden = false; await video.play(); cam.textContent = 'Stop the camera'; look();
+    } catch { stop(); err('No camera could be used. Check that one is connected and that Windows allows desktop apps to use it.'); } finally { cam.disabled = false; }
   });
   const paste = (e) => { if (e.clipboardData.files.length) read([...e.clipboardData.files]); };
   addEventListener('paste', paste);
   root.append(h('div', { class: 'tool' }, h('div', { class: 'panel studio' }, dropZone({ label: 'Drop a picture of a QR code', accept: IMG, onfiles: read }), cam, video), h('section', { class: 'panel out', 'aria-label': 'Result' }, h('span', { class: 'kicker' }, 'RESULT'), out)));
   out.append(h('div', { class: 'empty' }, 'Add a picture or use the camera.'));
   if (files.length) read(files);
-  return () => { stop(); removeEventListener('paste', paste); };
+  return () => { gone = true; stop(); removeEventListener('paste', paste); };
 }

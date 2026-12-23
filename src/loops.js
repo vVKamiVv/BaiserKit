@@ -86,7 +86,7 @@ export function wavLoop(bytes, start, end) {
 }
 // The comments of a music file with LOOPSTART and LOOPLENGTH in place of any older loop points.
 function comments(b, start, end) {
-  const d = new DataView(b.buffer, b.byteOffset, b.length); let o = 0; const take = () => { const n = d.getUint32(o, true); o += 4 + n; return b.subarray(o - n, o); };
+  const d = new DataView(b.buffer, b.byteOffset, b.length); let o = 0; const take = () => { const n = d.getUint32(o, true); o += 4 + n; if (o > b.length) throw new RangeError('cut off'); return b.subarray(o - n, o); };
   const vendor = take(), n = d.getUint32(o, true), list = []; o += 4; for (let i = 0; i < n; i++) list.push(take());
   const all = [vendor, null, ...list.filter((x) => !/^loop(?:start|length|end)=/i.test(deutf8(x.subarray(0, 12)))), utf8(`LOOPSTART=${start}`), utf8(`LOOPLENGTH=${end - start}`)], u32 = (x) => new Uint8Array(Uint32Array.of(x).buffer);
   return joined(all.flatMap((x) => (x ? [u32(x.length), x] : [u32(all.length - 2)])));
@@ -95,10 +95,12 @@ const joined = (list) => { const out = new Uint8Array(list.reduce((n, x) => n + 
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n << 24; for (let k = 0; k < 8; k++) c = c & 0x80000000 ? (c << 1) ^ 0x04c11db7 : c << 1; return c; });
 const starts = (b, s) => [...s].every((c, i) => b[i] === c.charCodeAt(0));
 // An OGG (Vorbis or Opus) or FLAC file with loop points as tags, or null for other files. The sound itself is copied byte by byte.
-export function tagLoop(b, start, end) {
+export function tagLoop(b, start, end) { try { return tagged(b, start, end); } catch (e) { if (e instanceof RangeError) return null; throw e; } } // cut off somewhere in its tags
+function tagged(b, start, end) {
   if (starts(b, 'fLaC')) {
     const blocks = []; let o = 4, last = false;
-    while (!last) { const n = b[o + 1] * 65536 + b[o + 2] * 256 + b[o + 3]; last = b[o] > 127; blocks.push({ type: b[o] & 127, data: b.subarray(o + 4, o + 4 + n) }); o += 4 + n; }
+    while (!last) { if (o + 4 > b.length) return null; const n = b[o + 1] * 65536 + b[o + 2] * 256 + b[o + 3]; last = b[o] > 127; blocks.push({ type: b[o] & 127, data: b.subarray(o + 4, o + 4 + n) }); o += 4 + n; }
+    if (o > b.length) return null;
     let old = blocks.find((x) => x.type === 4); if (!old) blocks.splice(1, 0, old = { type: 4, data: new Uint8Array(8) });
     old.data = comments(old.data, start, end);
     return new Blob([b.subarray(0, 4), ...blocks.flatMap(({ type, data }, i) => [Uint8Array.of(type | (i === blocks.length - 1 ? 128 : 0), data.length >> 16, data.length >> 8, data.length), data]), b.subarray(o)]);

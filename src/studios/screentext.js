@@ -6,12 +6,13 @@ import { pickSource, why } from './recorder.js';
 
 export function screenText(root) {
   const video = h('video', { muted: true, playsInline: true }), out = h('div', { class: 'studio', role: 'status' }), lang = h('select', { 'aria-label': 'Language', onchange: () => read() }, h('option', { value: 'en' }, 'English'), h('option', { value: 'ja' }, 'Japanese'));
-  let stream = null, pic = null, job = null, gone = false;
+  let stream = null, pic = null, job = null, gone = false, opening = false;
   const area = control(rects('Area with the text', () => pic, { key: () => pic, hint: 'Drag over the text. The picture is live, so keep the other window open and not minimized.' }), () => read(), () => ({}));
   const problem = (m) => out.replaceChildren(h('div', { class: 'error', role: 'alert' }, m));
   const stop = () => { job?.abort(); stream?.getTracks().forEach((t) => t.stop()); stream = null; };
   const show = () => { if (!stream || gone) return; if (video.videoWidth !== pic.width || video.videoHeight !== pic.height) { pic.width = video.videoWidth; pic.height = video.videoHeight; } pic.getContext('2d').drawImage(video, 0, 0); video.requestVideoFrameCallback(show); };
   async function choose() {
+    if (opening) return; opening = true;
     try {
       const id = await pickSource('Where is the text?');
       if (!id || gone) return;
@@ -22,7 +23,7 @@ export function screenText(root) {
       video.srcObject = stream; await video.play();
       pic = canvas(video.videoWidth, video.videoHeight); show();
       await area.refresh({}); area.el.hidden = again.hidden = false; out.replaceChildren(h('div', { class: 'empty' }, 'Drag over the text to read it.'));
-    } catch (e) { if (!/^Not/.test(e.name)) console.error(e); problem(why(e)); }
+    } catch (e) { stop(); if (!/^Not/.test(e.name)) console.error(e); problem(why(e)); } finally { opening = false; }
   }
   async function read() {
     const [b] = area.get(); if (!stream || !b) return;
