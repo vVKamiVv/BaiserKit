@@ -52,12 +52,14 @@ export function encode(text, enc) {
 }
 export const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+// Western signs in places where people write them: don’t, “word”, 1–2, £5, 18 °C, m², © 2025.
+const SIGNS = /(?<=\p{L})’(?=\p{L})|(?<=[\p{L}\d.,!?…%)])[’”»›](?![\p{L}\d])|(?<![\p{L}\d])(?:[“„](?=[\p{L}\d¿¡][^“„”]{0,400}[“”])|[‘‚](?=[\p{L}\d][^‘‚’]{0,400}[‘’])|[«‹](?=\s?[\p{L}\d])|[¿¡](?=\p{L}(?:\p{L}|\s))|[£€¥](?= ?\d))|(?<=^|\s)[½¼¾](?=\s)|(?<=\d ?)[–—×÷±](?= ?\d)|(?<=\p{L})[–—](?=\p{L})|(?<=\s|^)[–—•·](?=\s)|(?<=\d ?)[€£¥°ºª½¼¾](?![\d\p{Lu}]|\p{L}{2})|(?<=\d ?)°(?=[CFKNSWO]\b)|(?<=\p{L})[²³®™](?!\p{L})|(?<=^|[\s(])[©§±](?= ?[\d\p{L}])|(?<=[\p{L}\d])…|\u00a0/gmu;
 let common = null;
 // How much the letters beyond ASCII look like real Japanese or Western writing: near 1 for good text, below 0 for garbled text.
 export function likely(s) {
   common ??= new Set([...table('shift_jis')].filter(([, c]) => c.length === 2 && c[0] * 256 + c[1] >= 0x889f && c[0] * 256 + c[1] <= 0x9872).map(([x]) => x));
   let n = 0, t = 0;
-  for (const c of s) {
+  for (const c of s.replace(SIGNS, '、')) {
     if (c < '\x80' && !/[\0-\x08\x0e-\x1a\x1c-\x1f\x7f]/.test(c)) continue;
     n++;
     t += /[ぁ-ゖァ-ヺー゛゜ゝゞ・、。「」『』【】！？（）～…]/.test(c) ? 1 : common.has(c) ? 0.6 : /[\u4e00-\u9fff]/.test(c) ? -0.3 : /[\uff61-\uff9f]/.test(c) ? -0.5 : /[Ａ-Ｚａ-ｚ０-９\u2010-\u2026\u3000-\u303f\u25a0-\u266f]/.test(c) ? 0.5 : /[À-ÖØ-öø-ÿ]/.test(c) ? 0.1 : -1;

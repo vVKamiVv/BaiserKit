@@ -105,7 +105,7 @@ function tagged(b, start, end) {
     old.data = comments(old.data, start, end);
     return new Blob([b.subarray(0, 4), ...blocks.flatMap(({ type, data }, i) => [Uint8Array.of(type | (i === blocks.length - 1 ? 128 : 0), data.length >> 16, data.length >> 8, data.length), data]), b.subarray(o)]);
   }
-  if (!starts(b, 'OggS')) return null;
+  if (!starts(b, 'OggS') || b.length < 27) return null;
   const d = new DataView(b.buffer, b.byteOffset, b.length), serial = d.getUint32(14, true), pages = [];
   for (let o = 0; o + 27 <= b.length && starts(b.subarray(o, o + 4), 'OggS');) { const n = b[o + 26], lace = b.subarray(o + 27, o + 27 + n), size = lace.reduce((x, y) => x + y, 0); pages.push({ o, lace, body: b.subarray(o + 27 + n, o + 27 + n + size), mine: d.getUint32(o + 14, true) === serial }); o += 27 + n + size; }
   const vorbis = starts(pages[0].body, '\x01vorbis'); if (!vorbis && !starts(pages[0].body, 'OpusHead')) return null;

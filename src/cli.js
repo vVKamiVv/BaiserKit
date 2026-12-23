@@ -78,7 +78,7 @@ async function values(tool, given, files, remarks) {
   const v = {}, late = [], bad = (k, raw) => { throw new Wrong(`--${k} (${tool.fields[k].label}) can't be "${raw}". Try: kit help ${tool.id}`); };
   const make = {
     file: (d, raw, k) => files[k]?.[0] ?? null, files: (d, raw, k) => files[k] ?? [],
-    text: (d, raw) => (raw ?? d.def ?? '') || d.ex, area: (d, raw) => (raw ?? d.def ?? '') || d.ex, pass: (d, raw) => raw ?? '', pages: (d, raw) => raw ?? d.def,
+    text: (d, raw) => raw ?? (d.def || d.ex), area: (d, raw) => raw ?? (d.def || d.ex), pass: (d, raw) => raw ?? '', pages: (d, raw) => raw ?? d.def,
     num: (d, raw, k) => { if (raw === undefined) return d.def ?? NaN; if (raw.trim() === '') return NaN; if (!Number.isFinite(+raw)) bad(k, raw); return +raw; },
     range: (d, raw, k) => { const n = +(raw ?? d.def); if (raw?.trim() === '' || !(n >= d.min && n <= d.max)) bad(k, raw); return n; },
     check: (d, raw, k) => { if (raw !== undefined && !YES.test(raw) && !NO.test(raw)) bad(k, raw); return raw === undefined ? d.def : YES.test(raw); },
@@ -91,7 +91,7 @@ async function values(tool, given, files, remarks) {
   for (const [k, d] of Object.entries(tool.fields)) {
     if (missing({ fields: { [k]: d } }, v)) throw new Wrong(`"${tool.name}" needs --${k} ${KIND[d.t]} (${d.label}${d.min > 1 ? `, at least ${d.min}` : ''}).`);
     // The window shows the result for an example. Here that would look like the real thing, so say so, and refuse it for whole texts.
-    if (isText(d) && d.ex && !(given[k]?.at(-1) ?? d.def) && (!d.when || d.when(v))) { if (d.t === 'area') throw new Wrong(`"${tool.name}" needs --${k} ${KIND[d.t]} (${d.label}).`); remarks.push(`Without --${k} (${d.label}), this uses "${d.ex}".`); }
+    if (isText(d) && d.ex && !given[k] && !d.def && (!d.when || d.when(v))) { if (d.t === 'area') throw new Wrong(`"${tool.name}" needs --${k} ${KIND[d.t]} (${d.label}).`); remarks.push(`Without --${k} (${d.label}), this uses "${d.ex}".`); }
   }
   // These look at the files or at the other values first.
   for (const [k, d] of late) {

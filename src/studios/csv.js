@@ -18,7 +18,7 @@ export function filterRows(t, i, op, q) {
 // 2025-4-15, 15.4.2025, 4/15/2025 and dates in words. Whatever is no real day, such as 31 February, stays as it is.
 export function isoDate(x) {
   const s = x.trim(), a = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/), b = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)/), c = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/);
-  const [y, m, day] = (a ? [a[1], a[2], a[3]] : b ? [b[3], b[2], b[1]] : c ? [c[3], c[1], c[2]] : []).map(Number), d = y ? new Date(Date.UTC(y, m - 1, day)) : new Date(/[a-z]/i.test(s) ? `${s} UTC` : NaN);
+  const [y, m, day] = (a ? [a[1], a[2], a[3]] : b ? [b[3], b[2], b[1]] : c ? [c[3], c[1], c[2]] : []).map(Number), d = y ? new Date(Date.UTC(y, m - 1, day)) : new Date(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s) ? `${s} UTC` : NaN);
   if (Number.isNaN(+d) || (y ? d.getUTCMonth() !== m - 1 : !s.match(/\d+/g)?.some((n) => +n === d.getUTCDate()))) return x;
   return d.toISOString().slice(0, 10);
 }

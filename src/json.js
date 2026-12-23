@@ -125,6 +125,7 @@ export function jsonPath(data, src) {
 // Splits at && or ||, but not inside quotes.
 const cut = (s, op) => { const l = ['']; for (const [x] of s.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|\|\||&&|[^]/g)) { if (x === op) l.push(''); else l[l.length - 1] += x; } return l; };
 const plain = (x) => (JSON.isRawJSON(x) ? Number(x.rawJSON) : x);
+const written = (x) => (typeof x === 'string' ? x : JSON.stringify(x));
 function condition(src) {
   const or = cut(src, '||').map((part) => cut(part, '&&').map((c) => {
     const m = c.trim().match(/^(!?)\s*@((?:\.[\w$-]+|\[[^\]]+\])*)\s*(?:(==|!=|<=|>=|<|>|=~)\s*(.+))?$/);
@@ -132,7 +133,7 @@ function condition(src) {
     const get = (v) => (m[2] ? jsonPath(v, m[2])[0]?.value : v);
     if (!m[3]) return (v) => (get(v) !== undefined) !== (m[1] === '!');
     const raw = m[4].trim();
-    if (m[3] === '=~') { const words = raw.replace(/^\/(.*)\/i?$|^'(.*)'$|^"(.*)"$/, '$1$2$3').toLowerCase(); return (v) => String(get(v) ?? '').toLowerCase().includes(words); }
+    if (m[3] === '=~') { const words = raw.replace(/^\/(.*)\/i?$|^'(.*)'$|^"(.*)"$/, '$1$2$3').toLowerCase(); return (v) => written(get(v) ?? '').toLowerCase().includes(words); }
     const to = /^'.*'$/.test(raw) ? raw.slice(1, -1) : parseJson(raw);
     return (v) => { const x = get(v), same = JSON.stringify(x) === JSON.stringify(to), [a, b] = [x, to].map(plain); return m[3] === '==' ? same : m[3] === '!=' ? !same : typeof a === typeof b && (m[3] === '<' ? a < b : m[3] === '>' ? a > b : m[3] === '<=' ? a <= b : a >= b); };
   }));
@@ -176,7 +177,7 @@ export function schemaOf(value) {
 /* ---------- folding tree ---------- */
 export function jsonTree(value, { open = 2, match = '' } = {}) {
   const q = match.toLowerCase();
-  const has = (v, k) => String(k ?? '').toLowerCase().includes(q) || (isObj(v) ? Object.entries(v).some(([a, b]) => has(b, a)) : String(v).toLowerCase().includes(q));
+  const has = (v, k) => String(k ?? '').toLowerCase().includes(q) || (isObj(v) ? Object.entries(v).some(([a, b]) => has(b, a)) : written(v).toLowerCase().includes(q));
   const COLOR = { string: '--good', number: '--gold', boolean: '--accent-ink', null: '--muted' };
   const node = (v, key, path, depth) => {
     const label = key === null ? null : h('button', { type: 'button', class: 'tree-key', title: `Copy the path ${path}`, onclick: (e) => { e.preventDefault(); copy(path); } }, `${key}`);

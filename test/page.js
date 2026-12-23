@@ -160,12 +160,13 @@
   async function open(id, limit = 60_000) {
     const wide = () => [document.scrollingElement, main].some((e) => e.scrollWidth > e.clientWidth + 1) ? 'the page scrolls sideways' : '';
     const t = tools.get(id), main = document.getElementById('main'), shown = () => [...main.querySelectorAll('.error:not(.found)')].filter((e) => e.checkVisibility()).map((e) => e.innerText).join(' | ') || wide();
+    const toast = document.getElementById('toast'), popped = () => (toast.classList.contains('on') ? toast.textContent : ''); toast.classList.remove('on');
     location.hash = `#/${id}`;
     await wait(80);
     if (t.mount) {
       const input = main.querySelector('.drop input[type=file]'), list = t.accept ? (await Promise.all((GIVE[id] ?? kinds(t.accept)).slice(0, 1).map(sample))).filter(Boolean) : [];
       if (input && list.length) { give(input, list); await wait(900); } else await wait(250);
-      return { text: main.innerText.slice(0, 400), files: 0, error: shown() };
+      return { text: main.innerText.slice(0, 400), files: 0, error: shown(), toast: popped() };
     }
     const files = await filesFor(t), slots = [...main.querySelectorAll('form .drop input[type=file]')], keys = Object.keys(files);
     keys.forEach((k, i) => { if (files[k].length) give(slots[i], files[k]); });
@@ -177,7 +178,7 @@
     while (performance.now() < end && (!out.childElementCount || out.querySelector('.busy') || ready() || idle())) await wait(40);
     await wait(30);
     const empty = keys.some((k) => !files[k].length && !t.fields[k].optional);
-    return { text: out.innerText.slice(0, 2000), files: out.querySelectorAll('.file').length, error: shown() || (ready() ? 'the button does nothing' : ''), skipped: empty, busy: !!out.querySelector('.busy') };
+    return { text: out.innerText.slice(0, 2000), files: out.querySelectorAll('.file').length, error: shown() || (ready() ? 'the button does nothing' : ''), skipped: empty, toast: popped(), busy: !!out.querySelector('.busy') };
   }
   // Flattens a result to its files and texts, whatever its shape.
   const flat = (r) => (r === null || r === undefined ? [] : r instanceof File || typeof r === 'string' ? [r] : Array.isArray(r) ? r.flatMap(flat) : r.$ === 'parts' ? r.list.flatMap(flat) : r.$ === 'text' ? [String(r.value)] : [r]);

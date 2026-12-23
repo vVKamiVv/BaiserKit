@@ -56,7 +56,10 @@ function nameReader(names) {
 export async function entries(f) {
   const read = async (from, to) => new DataView(await f.slice(from, to).arrayBuffer()), long = (v, o) => Number(v.getBigUint64(o, true)), LIST = 0x02014b50;
   try {
-    const from = Math.max(0, f.size - 65557), tail = await read(from, f.size); let at = tail.byteLength - 22; while (tail.getUint32(at, true) !== 0x06054b50) at--; // ends with a RangeError when there is none
+    const from = Math.max(0, f.size - 65557), tail = await read(from, f.size); let at = -1;
+    // The last end mark whose comment reaches to the end of the file, because a comment can hold a mark too. Or the last one, when something was added to the file.
+    for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { if (at < 0) at = i; if (i + 22 + tail.getUint16(i + 20, true) === tail.byteLength) { at = i; break; } }
+    if (at < 0) throw 0;
     let end = from + at, count = tail.getUint16(at + 10, true), len = tail.getUint32(at + 12, true), start = tail.getUint32(at + 16, true);
     // ZIP64, for more than 4 GB or 65,535 files
     if (at >= 20 && tail.getUint32(at - 20, true) === 0x07064b50) { end = long(tail, at - 12); const z = await read(end, end + 56); if (z.getUint32(0, true) !== 0x06064b50) throw 0; count = long(z, 32); len = long(z, 40); start = long(z, 48); }

@@ -18,8 +18,8 @@ async function read(T, f, all, changed) {
   try {
     if (kind === 'stl') {
       const { STLLoader } = await import('three/addons/loaders/STLLoader.js'), b = await bytesOf(f);
-      // The loader believes the number of triangles in the file, however large.
-      if (b.length < 84 || (!deutf8(b.subarray(0, 10)).includes('solid') && 84 + new DataView(b.buffer).getUint32(80, true) * 50 > b.length)) fail(`"${f.name}" is cut off, or not an STL file.`);
+      // The loader believes the number of triangles in the file, however large. It looks for "solid" in the same 9 letters.
+      if (b.length < 84 || (!deutf8(b.subarray(0, 9)).includes('solid') && 84 + new DataView(b.buffer).getUint32(80, true) * 50 > b.length)) fail(`"${f.name}" is cut off, or not an STL file.`);
       const g = new STLLoader().parse(b.buffer), m = new T.Mesh(g, new T.MeshStandardMaterial({ color: g.hasColors ? 0xffffff : 0xb9bdc9, roughness: 0.6, vertexColors: !!g.hasColors, side: T.DoubleSide }));
       m.rotation.x = -Math.PI / 2; const scene = new T.Group(); scene.add(m); return { scene, clips: [], missing, end };
     }

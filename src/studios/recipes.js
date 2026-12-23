@@ -36,7 +36,7 @@ export async function cook(steps, files, ctx) {
       try {
         if (g.length < (d.min ?? 1)) fail(`This tool needs at least ${d.min} files.`);
         const set = {};
-        for (const [k, x] of Object.entries(step.set)) { const f = t.fields[k]; if (f && (x.trim() || !late(f))) set[k] = f.t === 'rects' ? x.trim().split(/[\s;]+/) : [x]; }
+        for (const [k, x] of Object.entries(step.set)) { const f = t.fields[k]; if (f && (x.trim() || !late(f)) && (x || !f.ex)) set[k] = f.t === 'rects' ? x.trim().split(/[\s;]+/) : [x]; }
         if (!isFile(d)) set[key] = [await readText(g[0])];
         for (const x of await apply(t, set, isFile(d) ? { [key]: g } : {}, { signal: ctx.signal, progress: (p) => say(Number.isFinite(p) ? p : 0) })) {
           if (x.type === 'file') out.push(at(x.file));

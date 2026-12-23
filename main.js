@@ -105,8 +105,8 @@ ipcMain.handle('pdf', fromKit(async (html, options = {}) => {
   printJobs.set(id, html);
   const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
   try {
-    await page.loadURL(`app://print/${id}`);
     for (const x of ['will-navigate', 'will-frame-navigate']) page.webContents.on(x, (e) => e.preventDefault()); // a page can ask to be sent elsewhere
+    await page.loadURL(`app://print/${id}`);
     return await page.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, ...options });
   } finally {
     page.destroy();

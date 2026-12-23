@@ -241,5 +241,70 @@
     const full = await T.open('uuid-generator'); await is('Tools open without room for settings', `${full.error} ${/[0-9a-f]{8}-/.test(full.text)} ${/no room/.test(document.getElementById('toast').textContent)}`, ' true true'); localStorage.clear(); location.hash = '#/'; await T.wait(80);
   }
 
+  /* ---------- the second review ---------- */
+  {
+    // Every page has the lists of the whole file, as many programs write it. What only page 1 uses must go with it.
+    const P = await import('/pdf.js'), { hidden } = T, { PDFDocument, PDFHexString, PDFName, StandardFonts } = await import('pdf-lib'), n = (s) => PDFName.of(s), hx = (s) => PDFHexString.fromText(s);
+    const lists = await (async () => {
+      const d = await PDFDocument.create(), x = d.context, pages = L.range(3, () => d.addPage([300, 300])), st = (t, o = {}) => x.register(x.stream(t, o)), draw = (t, o = {}) => st(t, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 9, 9], ...o });
+      const all = { XObject: { S: draw('% secret-picture'), O: draw('/In Do % open-picture', { Resources: { XObject: { In: draw('% open-inside'), Old: draw('% secret-inside') } } }), Bare: draw('/Page Do % open-old'), Page: draw('% open-list') },
+        Pattern: { P1: st('% secret-pattern', { PatternType: 1, PaintType: 1, TilingType: 1, BBox: [0, 0, 9, 9], XStep: 9, YStep: 9, Resources: {} }) }, Properties: { M1: x.register(x.obj({ ActualText: hx('secret-words') })), M2: x.register(x.obj({ ActualText: hx('open-words') })) },
+        ExtGState: { G1: { SMask: { S: 'Luminosity', G: draw('% secret-mask') } }, G2: { SMask: { S: 'Luminosity', G: draw('% open-mask') } } }, Font: { T3: { Type: 'Font', Subtype: 'Type3', CharProcs: { a: st('% secret-letter') } }, T4: { Type: 'Font', Subtype: 'Type3', CharProcs: { a: st('% open-letter') } } } };
+      ['/Span /M1 BDC /S Do EMC /Pattern cs /P1 scn 0 0 9 9 re f /G1 gs BT /T3 9 Tf ET', '/Span /M2 BDC /O Do /Bare Do EMC /G2 gs BT /T4 9 Tf ET', '0 0 9 9 re f'].forEach((t, i) => { pages[i].node.set(n('Resources'), x.obj(all)); pages[i].node.set(n('Contents'), st(t)); });
+      const F = d.getForm(); ['own.p1.name', 'own.p2.name'].forEach((k, i) => { const f = F.createTextField(k); f.setText(['secret-field', 'open-field'][i]); f.addToPage(pages[i], { x: 9, y: 9, width: 99, height: 20 }); });
+      const leaf = (name, i) => x.register(x.obj({ Limits: [hx(name), hx(name)], Names: [hx(name), [pages[i].ref, 'Fit']] })); d.catalog.set(n('Names'), x.obj({ Dests: { Kids: [leaf('secret-place', 0), leaf('the-open-place', 1)] } }));
+      const [tag, a, b] = L.range(3, () => x.nextRef()); x.assign(a, x.obj({ S: 'Span', Pg: pages[0].ref, K: 0 })); x.assign(b, x.obj({ S: 'Span', Pg: pages[1].ref, ActualText: hx('open-tag'), K: 0 })); x.assign(tag, x.obj({ S: 'P', ActualText: hx('secret-tag'), K: [a, b] }));
+      d.catalog.set(n('StructTreeRoot'), x.register(x.obj({ Type: 'StructTreeRoot', K: [tag] }))); return L.file(await d.save(), 'lists.pdf');
+    })();
+    const SECRET = ['picture', 'inside', 'pattern', 'words', 'mask', 'letter', 'field', 'place', 'tag'].map((x) => `secret-${x}`), OPEN = ['picture', 'inside', 'old', 'list', 'words', 'mask', 'letter'].map((x) => `open-${x}`), left = async (f, l) => { const r = []; for (const w of l) if (await hidden(f, w)) r.push(w); return r.join(); }, after = async (id, v, i = 0) => filesOf(await call(id, { file: lists, ...v }))[i];
+    await is('A PDF whose pages list everything', left(lists, [...SECRET, ...OPEN]), [...SECRET, ...OPEN].join());
+    for (const [name, f] of [['deleted', await after('pdf-delete-pages', { pages: '1' })], ['taken out', await after('pdf-extract', { pages: '2' })], ['split, the second file', await after('pdf-split', { how: 'every', n: 1 }, 1)], ['split, both others', await after('pdf-split', { how: 'parts', spec: '1\n2-3' }, 1)], ['repeated', await L.editPdf(lists).then(async (d) => { P.arrange(d, [1, 1]); return P.finish(d, 'x.pdf'); })]]) await is(`Lists of the whole file: ${name}`, `${await left(f, SECRET)}|${await left(f, OPEN)}`, `|${OPEN.join()}`);
+    await is('One page is left without the others', left(await after('pdf-split', { how: 'every', n: 1 }, 2), [...SECRET, ...OPEN, 'open-field']), '');
+    await is('Places after a page was deleted', L.editPdf(await after('pdf-delete-pages', { pages: '1' })).then((d) => { const t = P.get(P.get(d.catalog, 'Names'), 'Dests'); return `${t.lookup(n('Names')).size()} ${t.has(n('Kids'))} ${t.has(n('Limits'))}`; }), '2 false false');
+    const typed = await PDFDocument.create(), sheetOf = typed.addPage([300, 300]); typed.addPage([300, 300]); const box = typed.getForm().createTextField('a'); box.setText('kept text'); box.addToPage(sheetOf, { x: 9, y: 99, width: 200, height: 30, font: await typed.embedFont(StandardFonts.Helvetica) });
+    await is('A filled field on an extracted page', T.pdfText(filesOf(await call('pdf-extract', { file: await L.savePdf(typed, 'typed.pdf'), pages: '1' }))[0]).then((t) => /kept text/.test(t.text)), true);
+  }
+  for (const col of ['<col min="-Infinity" max="5" width="9"/>', '<col min="-300000000" max="5" width="9"/>']) await is('Excel with an impossible column', await quick('Excel with an impossible column', async () => (await O.xlsxHtml(sheet(`<cols>${col}</cols>${cells('A1')}`))).body.includes('hi')), true);
+  await is('Excel with one long text in 20,000 cells', await quick('Excel with one long text in 20,000 cells', () => O.xlsxHtml(sheet(`<sheetData>${`<row>${'<c t="s"><v>0</v></c>'.repeat(200)}</row>`.repeat(100)}</sheetData>`, { 'xl/sharedStrings.xml': `<sst><si><t>${'&amp;'.repeat(1e6)}</t></si></sst>` })), 5000), 'refused');
+  { const b = dds({ 12: 1, 16: 1, 80: 4, 84: 0x30315844, 128: 61, 140: 4e6 }, 148 + 4e6); await is('DDS with 4 million layers', await quick('DDS with 4 million layers', () => X.readDds(b)), 'refused'); }
+  {
+    const stl = new Uint8Array(200), box = L.h('div'); stl.set(L.utf8('12345solid')); new DataView(stl.buffer).setUint32(80, 4e9, true); document.getElementById('main').replaceChildren(box);
+    const leave = (await import('/studios/model.js')).modelViewer(box, { files: [L.file(stl, 'x.stl')] }); for (let i = 0; i < 40 && !/cut off/.test(document.body.innerText); i++) await T.wait(50); await is('STL that says "solid" one letter too late', /is cut off, or not an STL/.test(document.body.innerText), true); (await leave)?.(); location.hash = '#/'; box.remove();
+  }
+  await is('An OGG of 20 bytes', (await import('/loops.js')).tagLoop(cat('OggS', new Uint8Array(16)), 1, 2), null);
+  {
+    // A ZIP whose comment holds another end mark, one with something added at the end, and one that promises 1.9 GB.
+    const z = zipSync({ 'a.txt': L.utf8('hello') }), end = z.length - 22, more = 30;
+    const talk = cat(z, 'PK\x05\x06', new Uint8Array(more - 4)); talk[end + 20] = more; const huge = z.slice(), v = new DataView(huge.buffer), list = v.getUint32(end + 16, true); v.setUint32(list + 24, 1.9e9, true); v.setUint32(22, 1.9e9, true);
+    const names = async (b) => { return filesOf(await call('zip-tool', { mode: 'out', f: [L.file(b, 'x.zip')] })).map((f) => f.name).join(); };
+    await is('ZIP with an end mark in its comment', names(talk), 'a.txt'); await is('ZIP with something added at the end', names(cat(z, 'more')), 'a.txt'); await is('ZIP that promises 1.9 GB', await quick('ZIP that promises 1.9 GB', () => names(huge)), 'refused');
+  }
+
+  const long = '[{"id": 123456789012345678901, "n": "Tea"}, {"id": 2}]', J = await import('/json.js');
+  await is('A long number in a condition', J.jsonPath(J.parseJson(long), '$[?(@.id =~ /5678/)].n').map((x) => x.value).join(), 'Tea'); { const box = L.h('div', {}, J.jsonTree(J.parseJson(long), { match: '5678' })); document.body.append(box); await T.wait(60); await is('Search for a long number', /123456789012345678901/.test(box.textContent), true); box.remove(); }
+  {
+    const B = await import('/bytes.js'), read = (s, enc) => B.readText(B.encode(s, enc).bytes).text;
+    for (const s of ['don’t', 'O’Brien,5', 'a–b', 'item,price\nTea,£5\n', 'city,temp\nLondon,18°C\n', '© 2025', '“word”', '‚Ja‘, sagte er', '10 m² × 3', '¿Qué?', '¡Hola!', 'name;Größe\nA;1', 'Smith—Jones', '3,50 €', '« Oui »', '½ cup']) await is(`Western text ${s}`, read(s, 'windows-1252'), s);
+    for (const s of ['日本', '2025年', '5月10日', 'Aさん', 'X線', '価格,500円', '備考,\n済', 'A棟', '100円', 'No,氏名\n1,林', 'メニュー\nはい', '田', '★5', '10℃']) await is(`Japanese text ${s}`, read(s, 'shift_jis'), s);
+  }
+  { const { isoDate } = await import('/studios/csv.js'); await is('Dates in words, and other words', ['Item 1', 'Room 5', 'May 5, 2025', '5 March 2025', '31.02.2025', '4/15/2025'].map(isoDate).join('|'), 'Item 1|Room 5|2025-05-05|2025-03-05|31.02.2025|2025-04-15'); }
+  await is('Names in a ZIP stay in its folder', Object.keys((await import('fflate')).unzipSync(await L.bytesOf(await L.zip(['C:D:../../evil.txt', '.. /sp.txt', 'x.txt:ads', 'ok/a.txt'].map((p) => put(p, 'x')), 'x')))).join(), 'evil.txt,sp.txt,x.txt_ads,ok/a.txt');
+
+  /* ---------- SVG, XML, HTML and SQL ---------- */
+  {
+    const NS = 'xmlns="http://www.w3.org/2000/svg"', code = async (id, v) => T.flat(await call(id, v)).map((x) => (x instanceof Node ? (x.querySelector('pre') ?? x).textContent : x?.value ?? String(x))).join('\n'), react = (s) => code('svg-tools', { s: `<svg ${NS}>${s}</svg>`, to: 'jsx', c: false });
+    await is('React: braces stay text', /<text[^>]*>\{"\{alert\(1\)\}"\}<\/text>/.test(await react('<text>{alert(1)}</text>')), true);
+    const style = await react('<text style="font-family:&quot;A;B&quot;,x;--a:1;fill:url(data:image/png;base64,AA)" class="k" stroke-width="2" data-a="1">x</text>'); await is('React: styles and names', [/style=\{\{[^\n]*"fontFamily":\s*"\\"A;B\\",x"/.test(style), /"--a":\s*"1"/.test(style), /base64,AA/.test(style), /className="k"/.test(style), /strokeWidth="2"/.test(style), /data-a="1"/.test(style), /<svg[^>]*\{\.\.\.props\}>/.test(style)].join(), Array(7).fill(true).join());
+    const D = await import('/tools/design.js'), safe = (s) => D.optimize(s, { safe: true });
+    for (const [name, s] of [['a link to another SVG', `<svg ${NS}><a href="data:image/svg+xml;base64,PHN2Zy8+"><path d="M0 0h9v9z"/></a></svg>`], ['a link set later', `<svg ${NS}><a href="#x"><set attributeName="href" to="data:image/svg+xml;base64,PHN2Zy8+"/><path d="M0 0h9v9z"/></a></svg>`], ['a used SVG', `<svg ${NS}><use href="data:image/svg+xml,%3Csvg/%3E#x"/><path d="M0 0h9v9z"/></svg>`]]) await is(`SVG with ${name}`, /data:/.test(await safe(s)), false);
+    await is('SVG with a picture', /data:image\/svg/.test(await safe(`<svg ${NS}><image width="9" height="9" href="data:image/svg+xml;base64,PHN2Zy8+"/></svg>`)), true); await is('SVG with raw text', /<!\[CDATA|<img/.test(await safe(`<svg ${NS}><foreignObject width="9" height="9"><p xmlns="http://www.w3.org/1999/xhtml"><![CDATA[<img src=x onerror=alert(1)>]]></p></foreignObject></svg>`)), false);
+    await refuses('An SVG that is a web page', () => safe('<svg xmlns="http://www.w3.org/1999/xhtml"><b>x</b></svg>'));
+    const page = L.h('div'); page.innerHTML = await L.markdown('- [x] done\n\n<input type="password" name="body"> <p id="main" class="btn" popover>a</p>', true); await is('A shown page can\'t pose as the app', [page.querySelectorAll('input').length, page.querySelector('input').type, page.querySelector('input').disabled, page.querySelectorAll('[id],[class],[popover],[name]').length].join(), '1,checkbox,true,0');
+    await is('XML keeps spaces between words', code('xml-formatter', { text: '<p><b>a</b> <b>b</b></p>', min: true }), '<p><b>a</b> <b>b</b></p>'); await is('XML that is indented already', code('xml-formatter', { text: '<a>\n  <b>1</b>\n  <c/>\n</a>', min: true }), '<a><b>1</b><c/></a>');
+    await is('HTML with a tag of its own', /note|  a/.test(await code('html-minifier', { text: '<style-guide>  <!-- note -->  a   b  </style-guide><style>.x{}</style>' })), false);
+    const { toSql } = await import('/tools/developer.js'); for (const [name, row] of [['an empty text', [{ id: 1 }, { id: '' }]], ['a field called rawJSON', [{ id: { rawJSON: '123' } }]]]) await is(`SQL with ${name}`, /id TEXT/.test([toSql(row, 't', { create: true })].flat().join('\n')), true);
+    await says('JWT with a strange method', 'jwt-decoder', { text: 'eyJhbGciOiJ0b1N0cmluZyJ9.e30.x', key: 'k' }, "Can't check toString"); await is('No hours', /-0/.test(await code('invoice-hours', { list: 'Task 0m', rate: 60, up: '360', tax: 0 })), false);
+  }
+
   return out;
 })();

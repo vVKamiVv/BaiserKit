@@ -77,7 +77,7 @@ export function organizer(root, { files = [] }, opts = {}) {
       const want = [...new Set(list.filter((x) => x.src === n).map((x) => x.i))];
       if (n === first || !want.length) continue;
       if (s.pic) { const k = Math.min(1, 842 / Math.max(s.pic.width, s.pic.height)); index.set(`${n}/0`, doc.getPageCount()); await P.picturePage(doc, s.pic, s.pic.width * k, s.pic.height * k); continue; }
-      const lib = libs.get(s.f) ?? await editPdf(s.f); libs.set(s.f, lib); await P.flatten(lib, { notes: false });
+      const lib = libs.get(s.f) ?? await editPdf(s.f); libs.set(s.f, lib);
       for (const [k, p] of (await P.bring(doc, lib, want)).entries()) { index.set(`${n}/${want[k]}`, doc.getPageCount()); doc.addPage(p); }
     }
     const order = [];

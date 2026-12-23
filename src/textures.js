@@ -127,6 +127,7 @@ export function readDds(b) {
   if (!w || !h || w > 16384 || h > 16384) fail(`This DDS file says it is ${w} × ${h} pixels big, which can't be right.`);
   const level = (i) => sizeOf(kind.replace(/s$/, ''), Math.max(1, w >> i), Math.max(1, h >> i)) * Math.max(1, depth >> i), chain = range(mips, level).reduce((x, y) => x + y, 0), pictures = [], count = layers * (cube || 1);
   if (w * h * depth * count > MAX) fail(TOO_BIG);
+  if (depth * count > 2 ** 14) fail(`This DDS file says it has ${depth * count} pictures, which can't be right.`);
   for (let i = 0; i < count; i++) for (let z = 0; z < depth; z++) { const one = level(0) / depth, from = at + i * chain + z * one, part = b.subarray(from, from + one); if (part.length < one) fail('This DDS file is cut off.'); pictures.push({ w, h, data: /^bc/.test(kind) ? blocks(kind, part, w, h) : pixels(part, channels(kind), w * h) }); }
   return { pictures, kind, mips, cube, depth, layers };
 }

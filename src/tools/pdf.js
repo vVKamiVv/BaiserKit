@@ -41,7 +41,7 @@ tool('pdf-merge', 'Merge PDFs', 'Several PDFs one after the other', { files: man
   const P = await lib(), out = await newPdf();
   for (const [i, f] of v.files.entries()) {
     ctx.progress(i / v.files.length, f.name); if (ctx.signal.aborted) return '';
-    const src = await editPdf(f); await P.flatten(src, { notes: false });
+    const src = await editPdf(f);
     (await P.bring(out, src, src.getPageIndices())).forEach((p) => out.addPage(p));
     if (v.even && out.getPageCount() % 2 && i < v.files.length - 1) { const s = P.visual(out.getPage(out.getPageCount() - 1)); out.addPage([s.w, s.h]); }
   }
@@ -216,7 +216,7 @@ T('pdf-images', 'Extract Images', 'The pictures inside a PDF, in their own size'
     }
   } finally { doc.loadingTask.destroy(); }
   const lost = bad ? `${n2(bad, 'picture')} could not be read, so ${bad === 1 ? 'it is' : 'they are'} missing here.` : '';
-  return out.length ? (lost ? parts(...out, lost) : out) : note(lost || (small ? `Only pictures smaller than ${v.min} pixels were found.` : 'There are no pictures in these pages. Drawings made of lines are not pictures. Use PDF to Images for those.'));
+  return out.length ? (lost ? parts(out, lost) : out) : note(lost || (small ? `Only pictures smaller than ${v.min} pixels were found.` : 'There are no pictures in these pages. Drawings made of lines are not pictures. Use PDF to Images for those.'));
 }, 'photos pictures save', S);
 tool('images-to-pdf', 'Images to PDF', 'One page for every picture', { files: many('Drop pictures, in the order you want', IMG, { order: true }), paper: pick('Page size', [['fit', 'As big as the picture'], ...PAPERS]), turn: check('Turn the paper for wide pictures', true, { when: (v) => v.paper !== 'fit' }), m: numb('Margin (mm)', 0, { min: 0, max: 100 }), fill: check('Fill the page and cut the edges', false, { when: (v) => v.paper !== 'fit' }), q: slide('Quality', 92, 30, 100, 1, { hint: 'JPEG pictures are kept as they are' }) }, async (v, ctx) => {
   const P = await lib(), out = await newPdf(), m = mm(v.m);

@@ -160,7 +160,7 @@ S('exif-remover', 'EXIF Remover', 'Take place, camera and date out of photos', {
 S('jwt-inspect', 'JWT Inspector', 'Read a login token and check it for common mistakes', jwtFields, async (v) => {
   const view = await jwtRead(v), p = v.text.trim().replace(/^Bearer\s+/i, '').split('.').slice(0, 2).map((x) => JSON.parse(deutf8(unb64(x)))), [head, body] = p, now = Date.now() / 1000, out = [];
   const say = (level, what) => out.push({ Level: level, Finding: what });
-  if (/^none$/i.test(head.alg ?? 'none')) say('High', 'It is not signed (alg is none or missing), so anyone can change it.');
+  if (/^none$/i.test(head.alg || 'none')) say('High', 'It is not signed (alg is none or missing), so anyone can change it.');
   if (head.jku || head.x5u) say('High', 'It names an outside address for its key. A server must not trust that blindly.');
   if (!body.exp) say('Medium', 'It never expires.'); else if (body.exp < now) say('Info', 'It has expired.'); else if (body.exp - (body.iat ?? now) > 86400 * 30) say('Medium', `It is valid for ${num((body.exp - (body.iat ?? now)) / 86400, 0)} days, which is long.`);
   if (body.nbf > now) say('Info', 'It is not valid yet.');

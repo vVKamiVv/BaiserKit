@@ -54,7 +54,7 @@ tool('uuid-generator', 'UUID Generator', 'Random (v4) or time-ordered (v7) uniqu
 tool('nanoid-generator', 'Nano ID Generator', 'Short unique IDs that are safe in web addresses', { len: slide('Length', 21, 4, 64), n: numb('How many', 5, { min: 1, max: 10000 }), abc: text('Characters', 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-') }, (v) => { const a = [...new Set(v.abc)]; if (a.length < 2) fail('Use at least two different characters.'); return parts(code(range(clamp(v.n || 1, 1, 10000), () => range(v.len, () => a[secure(a.length)]).join('')).join('\n')), note(`${num(v.len * Math.log2(a.length), 0)} bits of randomness each`)); }, { go: 'Generate' });
 
 /* ---------- JWT ---------- */
-const HS = { HS256: 256, HS384: 384, HS512: 512 };
+const HS = { __proto__: null, HS256: 256, HS384: 384, HS512: 512 };
 const hmac = async (alg, key, data) => new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', utf8(key), { name: 'HMAC', hash: `SHA-${HS[alg]}` }, false, ['sign']), utf8(data)));
 const JWT = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
 export const jwtFields = { text: area('Token', JWT, { rows: 6 }), key: text('Secret, to check an HS signature (optional)', '') };
@@ -198,7 +198,7 @@ function xmlLines(n, pad, depth = 0) {
   if (n.nodeType !== 1) return [p + xmlAsIs(n)];
   const all = [...n.childNodes], kids = all.filter((k) => k.nodeType !== 3 || k.data.trim());
   // Spaces count in and between words, so an element with text of its own stays as it is.
-  if (kids.some((k) => k.nodeType === 3 || k.nodeType === 4) || n.getAttribute('xml:space') === 'preserve' || (!kids.length && !all.some((k) => k.data.includes('\n')))) return [p + xmlAsIs(n)];
+  if (kids.some((k) => k.nodeType === 3 || k.nodeType === 4) || n.getAttribute('xml:space') === 'preserve' || all.some((k) => k.nodeType === 3 && k.data && !k.data.includes('\n'))) return [p + xmlAsIs(n)];
   return kids.length ? [`${p}${xmlOpen(n)}>`, ...kids.flatMap((k) => xmlLines(k, pad, depth + 1)), `${p}</${n.nodeName}>`] : [`${p}${xmlOpen(n)}/>`];
 }
 T('xml-formatter', 'XML Formatter', 'Indent XML, or squeeze it onto one line', XML, (s, v) => { const d = xmlDoc(s); const head = s.match(/^\s*(<\?xml[^>]*\?>)/)?.[1]; const body = [...d.childNodes].flatMap((n) => xmlLines(n, v.min ? '' : ' '.repeat(v.tab))); return codeView([head, ...body].filter(Boolean).join(v.min ? '' : '\n'), 'xml', 'file.xml'); }, { tab: numb('Indent', 2, { min: 0, max: 8 }), min: check('One line') });
@@ -206,7 +206,7 @@ T('xml-validator', 'XML Validator', 'Check XML and find the line with the mistak
 const HTML = '<div class="card"><h1>Title</h1><p>Some <b>bold</b> text.</p><!-- note --><ul><li>One</li><li>Two</li></ul></div>';
 T('html-formatter', 'HTML Formatter', 'Indent HTML, with its CSS and JavaScript', HTML, async (s, v) => codeView(await formatWith(s, 'html', ['html', 'postcss', 'babel', 'estree'], { tabWidth: v.tab, printWidth: v.w }), 'xml', 'page.html'), { tab: numb('Indent', 2, { min: 1, max: 8 }), w: numb('Line width', 100, { min: 40, max: 400 }) });
 const saved = (a, b) => note(`${size(utf8(a).length)} → ${size(utf8(b).length)}, ${num((1 - utf8(b).length / (utf8(a).length || 1)) * 100, 1)}% smaller`);
-const HTML_PIECES = /(<(pre|textarea|script|style)\b[\s\S]*?<\/\2\s*>)|(<!--[\s\S]*?-->)|(<[/!]?[a-z](?:"[^"]*"|'[^']*'|[^'">])*>)|(\s+)|[^<\s]+|</gi;
+const HTML_PIECES = /(<(pre|textarea|script|style)(?=[\s/>])[\s\S]*?<\/\2\s*>)|(<!--[\s\S]*?-->)|(<[/!]?[a-z](?:"[^"]*"|'[^']*'|[^'">])*>)|(\s+)|[^<\s]+|</gi;
 function minHtml(s, v) {
   let out = '', gap = false, after = false;
   for (const [x, raw, , comment, tag, space] of s.matchAll(HTML_PIECES)) {
@@ -477,7 +477,7 @@ export const QUOTE = { q: pick('Names in', [['', 'Plain'], ['"', '"double quotes
 export function toSql(list, table, { q = '', batch = 100, create = false } = {}) {
   if (!list.length) fail('There are no rows.');
   const cols = [...new Set(list.flatMap((r) => Object.keys(r)))];
-  const type = (c) => { const v = list.map((r) => own(r, c)).filter((x) => x !== null && x !== undefined && x !== ''); return v.length && v.every((x) => Number.isInteger(x) || /^-?\d+$/.test(x.rawJSON)) ? 'BIGINT' : v.length && v.every((x) => kind(x) === 'number') ? 'DECIMAL(18, 6)' : v.length && v.every((x) => typeof x === 'boolean') ? 'BOOLEAN' : 'TEXT'; };
+  const type = (c) => { const v = list.map((r) => own(r, c)).filter((x) => x !== null && x !== undefined); return v.length && v.every((x) => Number.isInteger(x) || (JSON.isRawJSON(x) && /^-?\d+$/.test(x.rawJSON))) ? 'BIGINT' : v.length && v.every((x) => kind(x) === 'number') ? 'DECIMAL(18, 6)' : v.length && v.every((x) => typeof x === 'boolean') ? 'BOOLEAN' : 'TEXT'; };
   const n = quoteName(table, q), names = cols.map((c) => quoteName(c, q)).join(', ');
   const out = create ? [`CREATE TABLE ${n} (\n${cols.map((c) => `  ${quoteName(c, q)} ${type(c)}`).join(',\n')}\n);`] : [];
   for (let i = 0; i < list.length; i += batch) out.push(`INSERT INTO ${n} (${names}) VALUES\n${list.slice(i, i + batch).map((r) => `  (${cols.map((c) => sqlValue(own(r, c))).join(', ')})`).join(',\n')};`);

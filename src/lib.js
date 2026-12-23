@@ -77,7 +77,7 @@ export function uniqueNames(names) {
   });
 }
 // Names can come out of another ZIP. None of them may lead out of the folder that this one is unpacked to.
-const inFolder = (p) => p.split(/[\\/]/).map((x) => x.replace(/^[a-z]:/i, '')).filter((x) => x && x !== '.' && x !== '..').join('/').replace(/^__proto__$/, '_proto_') || 'file';
+const inFolder = (p) => p.split(/[\\/]/).map((x) => x.replace(/^([a-z]:)+/i, '').replace(/:/g, '_').replace(/[. ]+$/, '')).filter(Boolean).join('/').replace(/^__proto__$/, '_proto_') || 'file';
 export async function zip(files, name = 'files.zip', level = 6) {
   const { zipSync } = await import('fflate');
   const names = uniqueNames(files.map((f) => inFolder(f.path ?? f.name)));
@@ -427,8 +427,10 @@ export async function htmlToPdf(body, name, { css = '', paper = 'A4', landscape 
 }
 // shown: for the app's own window. There the page of somebody else must not restyle the app, cover it or ask for input.
 export async function clean(html, shown) {
-  const purify = (await import('dompurify')).default;
-  return purify.sanitize(html, shown ? { FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'dialog'], FORBID_ATTR: ['style'] } : {});
+  const purify = (await import('dompurify')).default; if (!shown) return purify.sanitize(html);
+  const box = h('div', {}, purify.sanitize(html, { RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'dialog'], FORBID_ATTR: ['style', 'class', 'id', 'name', 'popover', 'popovertarget', 'popovertargetaction'] }));
+  for (const i of box.querySelectorAll('input')) if (i.type === 'checkbox') i.disabled = true; else i.remove(); // only the boxes of a task list
+  return box.innerHTML;
 }
 export async function markdown(md, shown) {
   const { marked } = await import('marked');
@@ -495,6 +497,7 @@ export function inWorker(at, job, { signal, limit, late } = {}) {
 export const regex = async (op, pattern, flags, text, to = '') => (await inWorker('/regex-worker.js', { op, pattern, flags, text, to }, { limit: 3000, late: 'This pattern takes too long on this text, so it was stopped. Nested repeats such as (a+)+ are the usual cause.' })).value;
 // Unpacks exactly as many bytes as the file promises. Otherwise a small file could fill the memory. kind: 'deflate' or 'deflate-raw'
 export async function inflate(data, bytes, kind, damaged) {
+  if (!(bytes <= (data.size ?? data.length) * 1032 + 1032)) fail(damaged); // nothing can be packed tighter
   const out = new Uint8Array(bytes), r = new Blob([data]).stream().pipeThrough(new DecompressionStream(kind)).getReader(); let n = 0;
   try { for (;;) { const { done, value } = await r.read(); if (done) break; if (n + value.length > bytes) { r.cancel(); n = -1; break; } out.set(value, n); n += value.length; } } catch { n = -1; }
   return n === bytes ? out : fail(damaged);

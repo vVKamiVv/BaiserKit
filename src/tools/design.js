@@ -93,15 +93,16 @@ T('dpi-calculator', 'DPI Calculator', 'How big an image prints, and how many pix
 /* ---------- SVG ---------- */
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">\n  <!-- a star -->\n  <g id="layer1">\n    <path fill="#d92b6b" d="M60.000 0 L74.400 45.600 L120 60 L74.400 74.400 L60 120 L45.600 74.400 L0 60 L45.600 45.600 Z"/>\n  </g>\n</svg>';
 const svgIn = area('SVG code', SVG, { accept: '.svg', rows: 12 });
-const svgDoc = (s) => { const d = new DOMParser().parseFromString(s, 'image/svg+xml'), e = d.querySelector('parsererror'); if (e || d.documentElement.nodeName !== 'svg') fail('This is not a valid SVG.'); return d; };
+const XHTML = 'http://www.w3.org/1999/xhtml';
+const svgDoc = (s) => { const d = new DOMParser().parseFromString(s, 'image/svg+xml'), e = d.querySelector('parsererror'); if (e || d.documentElement.nodeName !== 'svg' || d.documentElement.namespaceURI === XHTML) fail('This is not a valid SVG.'); return d; };
 // Everything in an SVG that can start a script when a browser opens it: script elements, event attributes, links, also those that an animation sets, parts of web pages, and stylesheets that rewrite the file.
 const PLAIN = new Set('a b big blockquote body br code div em font h1 h2 h3 h4 h5 h6 hr i li ol p pre s small span strong sub sup table tbody td tfoot th thead tr u ul'.split(' '));
 function active(doc) {
   const out = [...doc.childNodes].filter((n) => n.nodeType === Node.PROCESSING_INSTRUCTION_NODE).map((el) => ({ el }));
   for (const el of doc.querySelectorAll('*')) {
-    const name = el.localName.toLowerCase();
-    if (/^(script|handler|listener)$/.test(name) || (el.namespaceURI === 'http://www.w3.org/1999/xhtml' && !PLAIN.has(name)) || /^on/i.test(el.getAttribute('attributeName')?.trim() ?? '')) out.push({ el });
-    else for (const a of el.attributes) if (/^on/i.test(a.localName) || a.value.split(';').some((x) => /^(javascript:|vbscript:|data:text\/)/i.test(x.replace(/[\0- ]+/g, '')))) out.push({ el, a });
+    const name = el.localName.toLowerCase(), link = /^(fe)?image$/.test(name) ? /^(javascript:|vbscript:|data:text\/)/i : /^(javascript:|vbscript:|data:(?!image\/(?!svg)))/i; // an SVG that is only shown as a picture runs nothing
+    if (/^(script|handler|listener)$/.test(name) || (el.namespaceURI === XHTML && !PLAIN.has(name)) || /^on/i.test(el.getAttribute('attributeName')?.trim() ?? '')) out.push({ el });
+    else for (const a of el.attributes) if (/^on/i.test(a.localName) || a.value.split(';').some((x) => link.test(x.replace(/[\0- ]+/g, '')))) out.push({ el, a });
   }
   return out;
 }
@@ -109,8 +110,19 @@ export async function optimize(s, o = {}, signal) {
   svgDoc(s);
   const r = await inWorker('/svgo-worker.js', { s, o: { multipass: true, floatPrecision: o.p ?? 3, js2svg: { pretty: !!o.pretty, indent: 2 }, plugins: ['preset-default', ...(o.dims ? ['removeDimensions'] : []), ...(o.safe ? ['removeScripts'] : [])] } }, { signal, limit: 60000, late: 'This SVG takes longer than a minute, so it was stopped.' });
   if (!r || !o.safe) return r && r.value;
-  const doc = svgDoc(r.value), bad = active(doc); for (const { el, a } of bad) if (a) el.removeAttributeNode(a); else el.remove();
-  return bad.length ? new XMLSerializer().serializeToString(doc) : r.value;
+  const doc = svgDoc(r.value), bad = active(doc), raw = [], walk = doc.createTreeWalker(doc, NodeFilter.SHOW_CDATA_SECTION); for (const { el, a } of bad) if (a) el.removeAttributeNode(a); else el.remove();
+  // Pasted into a web page, "<![CDATA[<img …>]]>" would become a real picture, so such pieces turn into normal text.
+  while (walk.nextNode()) raw.push(walk.currentNode); for (const n of raw) n.replaceWith(n.data);
+  return bad.length || raw.length ? new XMLSerializer().serializeToString(doc) : r.value;
+}
+// The SVG as React writes it. Whatever could be read as code there goes in as a quoted text.
+const camel = (s) => s.replace(/[-:](.)/g, (_, c) => c.toUpperCase());
+const styleOf = (s) => JSON.stringify(Object.fromEntries((s.match(/(?:"[^"]*"|'[^']*'|\([^)]*\)|[^;"'(])+/g) ?? []).map((x) => x.split(/:(.*)/s).map((y) => y.trim())).filter(([k, x]) => k && x).map(([k, x]) => [k.startsWith('--') ? k : camel(k), x])));
+function jsx(n, more = '') {
+  if (n.nodeType === Node.TEXT_NODE) return /[{}<>&]/.test(n.data) ? `{${JSON.stringify(n.data)}}` : n.data;
+  if (n.nodeType !== Node.ELEMENT_NODE) return '';
+  const own = [...n.attributes].map(({ name, value }) => (name === 'style' ? ` style={${styleOf(value)}}` : ` ${name === 'class' ? 'className' : /^(aria|data)-/.test(name) ? name : camel(name)}=${/["&\n]/.test(value) ? `{${JSON.stringify(value)}}` : `"${value}"`}`)).join('') + more, kids = [...n.childNodes].map((k) => jsx(k)).join('');
+  return kids ? `<${n.nodeName}${own}>${kids}</${n.nodeName}>` : `<${n.nodeName}${own}/>`;
 }
 // As a picture, an SVG can neither run scripts nor restyle the app.
 const shown = (s) => stage(h('img', { src: `data:image/svg+xml,${encodeURIComponent(svgText(s))}`, alt: 'The SVG', style: { maxWidth: '100%' } }));
@@ -123,8 +135,7 @@ T('svg-tools', 'SVG Tools', 'SVG to PNG, CSS, a data link, or a React component'
   if (v.to === 'css') return code(`background: url("${uri}") center / contain no-repeat;`, 'icon.css');
   if (v.to === 'uri') return parts(code(uri), code(`data:image/svg+xml;base64,${b64(utf8(s))}`));
   if (v.to === 'sprite') { const d = svgDoc(s).documentElement; return parts(code(`<symbol id="icon" viewBox="${esc(d.getAttribute('viewBox') ?? `0 0 ${d.getAttribute('width')} ${d.getAttribute('height')}`)}">${d.innerHTML.replace(/ xmlns="[^"]*"/g, '')}</symbol>`), code('<svg width="24" height="24"><use href="#icon"/></svg>')); }
-  const jsx = s.replace(/<svg\b([^>]*)>/, '<svg$1 {...props}>').replace(/\b(class)=/g, 'className=').replace(/\s([a-z]+(?:[-:][a-z]+)+)=/g, (m, a) => (/^(aria|data)-/.test(a) ? m : ` ${a.replace(/[-:](.)/g, (_, c) => c.toUpperCase())}=`)).replace(/style="([^"]*)"/g, (_, x) => `style={{ ${x.split(';').filter((y) => y.trim()).map((y) => { const [k, ...r] = y.split(':'); return `${k.trim().replace(/-(.)/g, (__, c) => c.toUpperCase())}: '${r.join(':').trim()}'`; }).join(', ')} }}`);
-  return codeView(`export function Icon(props) {\n  return (\n    ${jsx}\n  );\n}`, 'javascript', 'Icon.jsx');
+  return codeView(`export function Icon(props) {\n  return (\n    ${jsx(svgDoc(s).documentElement, ' {...props}')}\n  );\n}`, 'javascript', 'Icon.jsx');
 }, 'convert png jsx react data uri');
 
 /* ---------- font files ---------- */

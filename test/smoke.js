@@ -63,6 +63,12 @@ async function commands() {
     const got = JSON.parse(r.out).files.map((f) => f.name), text = got.map((n) => readFileSync(at('same', n), 'utf8'));
     return text.join() === 'x:y.txt,x_y.txt,X_Y.TXT,a,a/b.txt,photo\u202egpj.exe' && new Set(got.map((n) => n.toLowerCase())).size === 6 && got.at(-1) === 'photo_gpj.exe' && (!mark || /ZoneId=3/.test(readFileSync(`${at('same', got[0])}:Zone.Identifier`, 'utf8')));
   });
+  // One name is longer than Windows allows, and only the second of two files is from the internet.
+  writeFileSync(at('long.zip'), zipSync({ [`${'n'.repeat(300)}.txt`]: Buffer.from('1'), 'z.txt': Buffer.from('2') }));
+  await says('a name that is too long', ['run', 'zip-tool', 'long.zip', '--mode', 'out', '-o', 'long'], 0, () => { const l = readdirSync(at('long')); return l.length === 2 && l.some((n) => /^n{100,}\.txt$/.test(n)); });
+  if (mark) { for (const [n, z] of [['near.txt', 1], ['far.txt', 3]]) { writeFileSync(at(n), n); writeFileSync(`${at(n)}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=${z}\r\n`); }
+    await says('the strictest mark of all files', ['run', 'zip-tool', 'near.txt', 'far.txt', '--mode', 'in', '-o', 'marks'], 0, () => /ZoneId=3/.test(readFileSync(`${at('marks', readdirSync(at('marks'))[0])}:Zone.Identifier`, 'utf8'))); }
+  await says('a text that is left empty on purpose', ['run', 'hash-generator', '--text', '', '-j'], 0, (r) => Object.values(JSON.parse(r.out).results[0].value).includes(createHash('sha256').update('').digest('hex')));
   mkdirSync(at('busy', 'b.txt'), { recursive: true }); writeFileSync(at('busy', 'a.txt'), 'mine'); writeFileSync(at('two.zip'), zipSync({ 'a.txt': Buffer.from('new'), 'b.txt': Buffer.from('new') }));
   await says('a file that can\'t be replaced', ['run', 'zip-tool', 'two.zip', '--mode', 'out', '-o', 'busy', '-f'], 2, (r) => !/\n\s+at /.test(r.err) && readdirSync(at('busy')).join() === 'a.txt,b.txt');
   await says('a text that looks like an option', ['run', 'hash-generator', '--text', '-c', '-j'], 0, (r) => Object.values(JSON.parse(r.out).results[0].value).includes(createHash('sha256').update('-c').digest('hex')));
@@ -110,7 +116,7 @@ module.exports = async (win, open) => {
     const list = all.filter((t, i) => (only('ID') ? only('ID').includes(t.id) : only('CAT') ? only('CAT').includes(t.cat) : part ? i % of === nth - 1 : true));
     for (const { id } of list) {
       const t0 = Date.now(), r = await run(`T.open(${JSON.stringify(id)})`).catch((e) => ({ text: '', error: `the test itself failed: ${e.message}` }));
-      const odd = r.error || (r.busy && 'did not finish') || (!r.text && !r.files && 'shows nothing') || (/\bundefined\b|\bNaN\b|\[object |Infinity/.test(r.text) && `shows "${r.text.slice(0, 200)}"`);
+      const odd = r.error || (r.busy && 'did not finish') || (!r.text && !r.files && 'shows nothing') || (r.skipped && id !== 'heic-to-jpg' && 'was not tried, because the test has no sample file for it') || (r.toast && `says "${r.toast}"`) || (/\bundefined\b|\bNaN\b|\[object |Infinity/.test(r.text) && `shows "${r.text.slice(0, 200)}"`);
       if (odd) report(id, odd);
       noise.splice(0).forEach((n) => report(id, n));
       if (process.env.V) console.log(`${id} [${Date.now() - t0} ms${r.files ? `, ${r.files} files` : ''}${r.skipped ? ', no sample' : ''}] ${r.text.slice(0, +process.env.LEN || 160).replace(/\n+/g, ' ⏎ ')}`);

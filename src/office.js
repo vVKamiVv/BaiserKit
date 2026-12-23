@@ -5,7 +5,7 @@ const MAX = 2 ** 28;
 // The files in a ZIP by name. A small one can hold far more than the memory does, so the sizes are added up first.
 async function unzip(f, want = () => true) {
   const { unzipSync } = await import('fflate'); let total = 0;
-  try { return unzipSync(await bytesOf(f), { filter: (e) => want(e.name) && ((total += e.originalSize) <= MAX || fail(`Unpacked, "${f.name}" would be more than ${size(MAX)}, which is too much for this tool.`)) }); } catch (e) { if (e instanceof UserError) throw e; return fail(`"${f.name}" could not be opened. Old Office files (.doc, .xls, .ppt) and files with a password do not work.`); }
+  try { return unzipSync(await bytesOf(f), { filter: (e) => want(e.name) && ((total += Math.max(e.originalSize, e.size)) <= MAX || fail(`Unpacked, "${f.name}" would be more than ${size(MAX)}, which is too much for this tool.`)) }); } catch (e) { if (e instanceof UserError) throw e; return fail(`"${f.name}" could not be opened. Old Office files (.doc, .xls, .ppt) and files with a password do not work.`); }
 }
 async function open(f, main) {
   const z = await unzip(f, (n) => /\.(?:xml|rels|png|jpe?g|gif|bmp|svg|webp)$/i.test(n));
@@ -74,10 +74,11 @@ const colOf = (ref) => { const x = [...(ref.match(/^[A-Z]{1,3}/)?.[0] ?? fail(OU
 export async function workbook(f) {
   const o = await open(f, 'xl/workbook.xml'), book = o.xml('xl/workbook.xml'), rel = o.rels('xl/workbook.xml'), old = /^(1|true)$/.test(at(first(book, 'workbookPr'), 'date1904') ?? '');
   const runs = (el) => all(el, 't').filter((t) => t.parentElement.localName !== 'rPh').map((t) => t.textContent).join('');
-  const shared = all(o.xml(Object.values(rel).find((r) => r.type === 'sharedStrings')?.path ?? 'xl/sharedStrings.xml'), 'si').map(runs);
+  const shared = all(o.xml(Object.values(rel).find((r) => r.type === 'sharedStrings')?.path ?? 'xl/sharedStrings.xml'), 'si').map((x) => runs(x).slice(0, 32767)); // the most that Excel allows
   const st = o.xml('xl/styles.xml'), codes = Object.fromEntries(all(st, 'numFmt').map((n) => [at(n, 'numFmtId'), at(n, 'formatCode')])), rgb = (c) => { const v = at(c, 'rgb') ?? ''; return /^[\da-f]{6,8}$/i.test(v) ? `#${v.slice(-6)}` : ''; }, on = (el) => !!el && !/^(?:0|false)$/.test(at(el, 'val') ?? '');
   const fonts = kids(first(st, 'fonts'), 'font').map((x) => ({ bold: on(kid(x, 'b')), italic: on(kid(x, 'i')), color: rgb(kid(x, 'color')) })), fills = kids(first(st, 'fills'), 'fill').map((x) => rgb(first(x, 'fgColor')));
   const looks = kids(first(st, 'cellXfs'), 'xf').map((x) => ({ code: codes[at(x, 'numFmtId')] ?? BUILT_IN[at(x, 'numFmtId')] ?? 'General', ...fonts[at(x, 'fontId')], fill: fills[at(x, 'fillId')], align: at(kid(x, 'alignment'), 'horizontal') }));
+  let total = 0;
   return all(book, 'sheet').filter((s) => !/hidden/i.test(at(s, 'state') ?? '')).map((s) => {
     const id = [...s.attributes].find((a) => a.localName === 'id' && a.name !== 'sheetId')?.value, doc = o.xml(rel[id]?.path), cells = new Map();
     let rows = 0, cols = 0;
@@ -87,12 +88,13 @@ export async function workbook(f) {
         const x = at(c, 'r') ? colOf(at(c, 'r')) : ci, t = at(c, 't') ?? 'n', raw = kid(c, 'v')?.textContent, look = looks[at(c, 's') ?? 0] ?? {};
         const text = t === 's' ? shared[raw] ?? '' : t === 'inlineStr' ? runs(c) : raw === undefined ? '' : t === 'b' ? (raw === '1' ? 'TRUE' : 'FALSE') : t === 'n' ? format(+raw, look.code, old) : raw;
         if (text === '' && !look.fill) return;
+        if ((total += text.length) > 2 ** 26) fail('The cells of this workbook hold more text than the app can show at once.');
         cells.set(`${y},${x}`, { text, right: t === 'n', look }); rows = Math.max(rows, y + 1); cols = Math.max(cols, x + 1);
       });
     });
     const merges = all(doc, 'mergeCell').map((m) => (at(m, 'ref') ?? '').split(':')).filter((m) => m.length === 2 && m.every((x) => /^[A-Z]+\d+$/.test(x))).map(([a, b]) => { const y = +a.match(/\d+/)[0] - 1, x = colOf(a); return { x, y, w: colOf(b) - x + 1, h: +b.match(/\d+/)[0] - y }; });
     const widths = {};
-    all(doc, 'col').slice(0, 2 ** 14).forEach((c) => { for (let i = +at(c, 'min'); i <= Math.min(+at(c, 'max'), cols); i++) widths[i - 1] = /^(1|true)$/.test(at(c, 'hidden') ?? '') ? 0 : +at(c, 'width'); });
+    all(doc, 'col').slice(0, 2 ** 14).forEach((c) => { for (let i = Math.max(1, +at(c, 'min') || 1); i <= Math.min(+at(c, 'max'), cols); i++) widths[i - 1] = /^(1|true)$/.test(at(c, 'hidden') ?? '') ? 0 : +at(c, 'width'); });
     return { name: at(s, 'name'), rows, cols, cells, merges, widths };
   });
 }

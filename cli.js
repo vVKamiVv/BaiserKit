@@ -31,7 +31,7 @@ const put = (to, s) => (s ? new Promise((ok) => { const t = to.isTTY ? s.replace
 
 const find = (p) => { if (!existsSync(p)) throw new Wrong(`There is no file or folder "${p}".`); return expand(p); };
 // Names can come out of a ZIP, so nothing in them may lead out of the folder, mean a device, or turn the writing direction around to hide the ending.
-const safe = (name) => name.split(/[\\/]/).map((s) => s.replace(/[<>:"|?*\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '_').replace(/[. ]+$/, '')).filter(Boolean).map((s) => (/^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[\d¹²³]) *(\.|$)/i.test(s) ? `_${s}` : s)).join(path.sep) || 'file';
+const safe = (name) => name.split(/[\\/]/).map((s) => s.replace(/[<>:"|?*\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '_')).map((s) => (s.length > 200 ? s.slice(0, 180) + path.extname(s).slice(-20) : s).replace(/[. ]+$/, '')).filter(Boolean).map((s) => (/^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[\d¹²³]) *(\.|$)/i.test(s) ? `_${s}` : s)).join(path.sep) || 'file';
 // Two names can become the same once they are safe. Windows sees no difference between a and A, and a file can't have the name of a folder next to it.
 function places(names) {
   const key = (n) => n.toUpperCase(), list = names.map(safe), next = new Map(), taken = new Set(list.flatMap((n) => n.split(path.sep).slice(0, -1).map((_x, i, l) => key(l.slice(0, i + 1).join(path.sep)))));
@@ -41,8 +41,9 @@ function places(names) {
     taken.add(key(out)); return out;
   });
 }
-// Windows marks files from the internet, and asks before it runs them. What comes out of a marked file gets the mark too.
-const markOf = (files) => { for (const { full } of files) try { return readFileSync(`${full}:Zone.Identifier`); } catch { /* no mark */ } return null; };
+// Windows marks files from the internet, and asks before it runs them. What comes out of marked files gets the strictest mark.
+const zone = (mark) => +(/ZoneId=(\d)/.exec(mark)?.[1] ?? -1);
+const markOf = (files, old) => files.reduce((best, { full }) => { try { const m = readFileSync(`${full}:Zone.Identifier`); return !best || zone(m) > zone(best) ? m : best; } catch { return best; } }, old);
 
 async function start(win, args) {
   const [command, id, ...given] = args, wc = win.webContents;
@@ -61,7 +62,7 @@ async function start(win, args) {
   if (command !== 'run') { await put(process.stdout, command === 'list' ? await page('list', args.slice(1).join(' ')) : await page('help', id)); return 0; }
 
   const { own, disk } = await page('plan', id, given), saving = own.o !== undefined; let mark = null;
-  for (const { key, paths } of disk) { const l = paths.flatMap(find); if (saving) mark ??= markOf(l); await page('take', key, await hand(wc, l)); }
+  for (const { key, paths } of disk) { const l = paths.flatMap(find); if (saving) mark = markOf(l, mark); await page('take', key, await hand(wc, l)); }
   const made = await page('run', saving), names = places(made.map((f) => f.name)), r = await page('report', names, { json: !!own.j, counts: !!own.c, max: own.m === undefined ? null : +own.m });
   await put(process.stdout, r.text); await put(process.stderr, r.remarks);
   if (!saving) { if (names.length) await put(process.stderr, 'Nothing was saved. Add -o <folder> to save.'); return r.problem ? 1 : 0; }
