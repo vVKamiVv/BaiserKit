@@ -15,7 +15,8 @@ export async function readMeta(f) {
 }
 
 const join = (list) => new Blob(list);
-function jpeg(b) {
+// upright leaves out the rotation mark, for places that do not look at it.
+export function jpeg(b, upright = false) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), keep = [b.subarray(0, 2)];
   let i = 2, turn = 1, cut = 0;
   while (i + 4 <= b.length) {
@@ -29,7 +30,7 @@ function jpeg(b) {
     if (part) keep.push(part);
     cut += n - (part?.length ?? 0); i += n;
   }
-  if (turn > 1) keep.splice(1, 0, Uint8Array.from([0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0]));
+  if (turn > 1 && !upright) keep.splice(1, 0, Uint8Array.from([0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0]));
   // Anything after the end mark (motion photos, depth maps, a second picture) goes too.
   // Picture data writes FF as FF 00, so any other FF starts a restart mark, a table with a length, or the end.
   let from = i, end = b.length;

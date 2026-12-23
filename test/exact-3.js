@@ -66,5 +66,50 @@
   const w = await strip(cat(grown, 'SECRET3'), 'a.webp'); await is('WebP without hidden parts', [w.text.includes('SECRET'), w.bytes.length].join(), ['false', webp.length].join());
   await is('A sound is no WebP', M.stripMeta(L.file(cat('RIFF', [4, 0, 0, 0], 'WAVE'), 'a.webp')).then(() => 'taken', () => 'refused'), 'refused');
 
+  /* ---------- PDF ---------- */
+  {
+    // A PDF that repeats the words of its pages wherever a PDF can.
+    const P = await import('/pdf.js'), { hidden } = T, { PDFDocument, PDFHexString, PDFName, StandardFonts } = await import('pdf-lib'), n = (s) => PDFName.of(s), hx = (s) => PDFHexString.fromText(s);
+    async function repeats() {
+      const d = await PDFDocument.create(), x = d.context, f = await d.embedFont(StandardFonts.Helvetica), F = d.getForm(), photo = await d.embedJpg(await L.bytesOf(await sample('jpg')));
+      const pics = await Promise.all([10, 120, 240].map(async (hue, i) => d.embedPng(await L.bytesOf(await L.encode(T.picture(40 + i, 30, hue), 'png', 100, 'p')))));
+      const pages = pics.map((pic, i) => { const p = d.addPage([400, 400]); p.drawText(`word-${i + 1} here`, { x: 20, y: 350, size: 14, font: f }); p.drawImage(pic, { x: 20, y: 200, width: 80, height: 60 }); return p; });
+      pages[2].drawImage(photo, { x: 200, y: 200, width: 100, height: 100 });
+      const both = F.createTextField('both'); both.setText('typed-1'); both.addToPage(pages[0], { x: 20, y: 100, width: 100, height: 20 }); both.addToPage(pages[1], { x: 20, y: 100, width: 100, height: 20 });
+      const alone = F.createTextField('alone'); alone.setText('alone-1'); alone.addToPage(pages[0], { x: 20, y: 60, width: 100, height: 20 });
+      P.comment(d, pages[1], [300, 300], [320, 320], 'remark-2', [1, 1, 0]); P.notesOf(pages[1]).at(-1).dict.set(n('T'), hx('Ada Author'));
+      await d.attach(L.utf8('file-1'), 'file-1.txt'); await d.flush(); F.acroForm.dict.set(n('XFA'), hx('xfa-1'));
+      // One list of fonts and pictures for all pages, on the page tree, as many programs write it.
+      const res = x.obj({ Font: x.obj({}), XObject: x.obj({}) }); for (const p of pages) { for (const k of ['Font', 'XObject']) for (const [a, b] of p.node.Resources().lookup(n(k)).entries()) res.lookup(n(k)).set(a, b); p.node.delete(n('Resources')); }
+      d.catalog.Pages().set(n('Resources'), x.register(res));
+      const [root, one, two, three, tag, kid, other, figure] = L.range(8, () => x.nextRef()), mark = (t, o) => x.obj({ Title: hx(t), Parent: root, ...o });
+      x.assign(root, x.obj({ First: one, Last: three, Count: 3 })); x.assign(one, mark('head-1', { Dest: [pages[0].ref, 'Fit'], First: two, Last: two, Count: 1, Next: three })); x.assign(two, mark('head-2', { Dest: hx('place-2'), Parent: one })); x.assign(three, mark('head-3', { A: { S: 'GoTo', D: hx('place-1') }, Prev: one }));
+      d.catalog.set(n('Outlines'), root); d.catalog.lookup(n('Names')).set(n('Dests'), x.obj({ Names: [hx('place-1'), [pages[0].ref, 'Fit'], hx('place-2'), { D: [pages[1].ref, 'Fit'] }] })); d.catalog.set(n('OpenAction'), x.obj({ S: 'JavaScript', JS: hx('script-1') }));
+      x.assign(tag, x.obj({ Type: 'StructElem', S: 'Sect', K: [kid, other] })); x.assign(kid, x.obj({ S: 'P', Pg: pages[0].ref, K: [{ S: 'Span', ActualText: hx('spoken-1'), K: 0 }] })); x.assign(other, x.obj({ S: 'P', Pg: pages[1].ref, ActualText: hx('spoken-2'), K: 0 })); x.assign(figure, x.obj({ S: 'Figure', Alt: hx('about-1'), K: { Type: 'MCR', Pg: pages[0].ref, MCID: 1 } }));
+      d.catalog.set(n('StructTreeRoot'), x.register(x.obj({ Type: 'StructTreeRoot', K: [tag, figure] })));
+      d.setAuthor('Ada Author');
+      return L.file(await d.save({ updateFieldAppearances: false }), 'repeats.pdf');
+    }
+    const loud = await repeats(), left = async (f, l) => { const r = []; for (const w of l) if (await hidden(f, w)) r.push(w); return r.join(); }, wide = async (f) => (await L.editPdf(f).then((d) => P.imagesOf(d).map(([, o]) => +String(P.get(o, 'Width'))))).filter((w) => w < 50).sort().join();
+    const ALL = ['word-1', 'typed-1', 'alone-1', 'file-1', 'xfa-1', 'head-1', 'head-3', 'place-1', 'script-1', 'spoken-1', 'about-1', 'TestMaker', 'Ada Author', 'word-2', 'spoken-2', 'head-2', 'place-2', 'remark-2'];
+    await is('A PDF that repeats itself', [await left(loud, ALL), await wide(loud)].join(), [...ALL, '40,41,42'].join());
+    const shorter = filesOf(await call('pdf-delete-pages', { file: loud, pages: '1' }))[0], outline = async (f) => { const d = await L.editPdf(f), l = []; const go = (o, by) => { for (let k = P.get(o, 'First'); k; k = P.get(k, 'Next')) { l.push(by + P.nameOf(P.get(k, 'Title'))); go(k, `${by}>`); } }; go(P.get(d.catalog, 'Outlines'), ''); return l.join(); };
+    await is('Nothing of a deleted page stays', [await left(shorter, ALL), await wide(shorter)].join(), ['typed-1', 'file-1', 'script-1', 'TestMaker', 'Ada Author', 'word-2', 'spoken-2', 'head-2', 'place-2', 'remark-2', '41,42'].join());
+    await is('Bookmarks after a page was deleted', outline(shorter), 'head-2'); await says('Attached files are pointed out', 'pdf-delete-pages', { file: loud, pages: '1' }, 'attached to this PDF are still in it');
+    await is('Extracted pages take only their own pictures', wide(filesOf(await call('pdf-extract', { file: loud, pages: '2' }))[0]), '41');
+    const same = await call('pdf-reverse', { file: loud }).then((r) => filesOf(r)[0]); await is('Bookmarks after a new order', outline(same), 'head-1,>head-2,head-3');
+    const dark = await T.blackout('pdf-editor', loud, 'word-1', 1);
+    await is('Nothing repeats what was blacked out', [await left(dark, ALL), await wide(dark)].join(), ['typed-1', 'word-2', 'remark-2', '41,42'].join());
+    await is('The other pages look as before', (async () => { const l = []; for await (const a of P.pictures(loud, { pages: '2-3', dpi: 50 })) l.push(a.canvas.getContext('2d').getImageData(0, 0, a.canvas.width, a.canvas.height).data); let most = 0; for await (const b of P.pictures(dark, { pages: '2-3', dpi: 50 })) { const d = b.canvas.getContext('2d').getImageData(0, 0, b.canvas.width, b.canvas.height).data; most = Math.max(most, d.reduce((s, y, i) => s + (Math.abs(y - l[b.n][i]) > 60 ? 1 : 0), 0) / d.length); } return most < 0.004; })(), true);
+    await is('Details of a PDF and its photos', left(filesOf(await call('pdf-remove-metadata', { file: loud }))[0], ['TestMaker', 'Ada Author', 'word-1', 'remark-2']), 'word-1,remark-2');
+    for (const [id, v] of [['pdf-protect', { user: 'pw', user2: 'pw' }]]) { const f = filesOf(await call(id, { file: loud, ...v }))[0], js = await L.openPdf(f, 'pw'); await is('A password alone forbids nothing', js.getPermissions().then((p) => p?.size ?? 'all'), 8); js.loadingTask.destroy(); }
+    // A page that leaves its own scale behind, and a photo that is turned, or not what its name says.
+    const odd = await PDFDocument.create(), op = odd.addPage([200, 200]); op.node.set(n('Contents'), odd.context.register(odd.context.stream('0.1 0 0 0.1 50 50 cm 0 0 5 5 re W n'))); const numbered = filesOf(await call('pdf-watermark', { file: await L.savePdf(odd, 'odd.pdf'), t: 'DRAFT' }))[0];
+    await is('A page that leaves its scale open', (async () => { for await (const a of P.pictures(numbered, { dpi: 72 })) return a.canvas.getContext('2d').getImageData(0, 0, 200, 200).data.reduce((s, y, i) => s + (i % 4 === 0 && y < 250 ? 1 : 0), 0) > 300; })(), true);
+    const paper = async (f) => { const d = await L.editPdf(filesOf(await call('images-to-pdf', { files: [f] }))[0]), { width, height } = d.getPage(0).getSize(); return `${width}×${height}`; };
+    await is('A turned photo as a PDF', paper(await sample('jpg')), '450×600'); await is('A PNG that is called JPG', paper(L.file(await sample('png'), 'x.jpg')), '480×315');
+    await is('Finding İ', (async () => { const { ranges } = await import('/studios/pdfview.js'), el = L.h('div', {}, 'İİİ İstanbul, ', L.h('span', {}, 'Ankara')); return [ranges(el, 'istanbul'), ranges(el, 'ANKARA')].map((l) => l.join()).join(); })(), 'İstanbul,Ankara');
+  }
+
   return out;
 })();

@@ -1,7 +1,7 @@
 // Answers that must be exactly right. Runs inside the app after page.js. Gives back [{ name, ok, got }]. exact-2.js has more of them.
 // The expected values come from published test vectors or were worked out outside the app.
 (async () => {
-  const { call, sample, flat, filesOf, pdfText, L } = T, out = [];
+  const { call, sample, flat, filesOf, pdfText, hidden, L } = T, out = [];
   const [sec, hash, util, doc, office, P, scan, js] = await Promise.all(['/tools/security.js', '/hash.js', '/tools/utilities.js', '/studios/document.js', '/office.js', '/pdf.js', '/studios/scanner.js', '/csv.js'].map((x) => import(x)));
   const { add, is, words, says, refuses } = T.checks(out);
 
@@ -81,13 +81,7 @@
 
   /* ---------- PDF ---------- */
   const pdf = await sample('pdf'), has = async (f, s, pw) => (await pdfText(f, pw)).text.includes(s), first = async (id, v) => filesOf(await call(id, { file: pdf, ...v }))[0];
-  // Looks for words in every part of the file, also in parts that no page shows. pdf-lib writes text as hex.
-  const open = (o) => { try { return P.plain(o); } catch { return o.contents; } }; // a JPEG stays as it is
-  async function hidden(f, s, pw) {
-    const d = await L.editPdf(f, pw), hex = [...s].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase(); let all = '';
-    for (const [, o] of d.context.enumerateIndirectObjects()) { all += o instanceof P.PDFStream ? `${o.dict} ${new TextDecoder('latin1').decode(open(o))}` : String(o); all += '\n'; }
-    return all.includes(s) || all.toUpperCase().includes(hex);
-  }
+
   add('The search for hidden words works', await hidden(pdf, 'secret-2'), 'it did not find words that are there');
   const less = await first('pdf-delete-pages', { pages: '2-3' });
   add('Deleted pages leave nothing behind', !await hidden(less, 'secret-2') && !await hidden(less, 'secret-3') && await has(less, 'secret-4'), 'words of a deleted page are still in the file');
@@ -120,19 +114,11 @@
   add('A flat form keeps its words and has no fields', await has(flatForm, 'Mina') && !fd.getForm().getFields().length, 'fields are left or words are gone');
   // Black-out through the real screen, on pages that are turned.
   const turned = await L.editPdf(pdf); [90, 180, 270, 0, 0].forEach((r, i) => turned.getPage(i).setRotation(P.degrees(r)));
-  const made = [], create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click; URL.createObjectURL = (b) => { made.push(b); return create.call(URL, b); }; HTMLAnchorElement.prototype.click = () => {};
-  try {
-    location.hash = '#/pdf-redact'; await T.wait(200);
-    const main = document.getElementById('main'), press = (t) => [...main.querySelectorAll('button')].find((b) => b.textContent.trim() === t).click(), until = async (fn) => { for (let i = 0; i < 300 && !fn(); i++) await T.wait(50); };
-    T.give(main.querySelector('.drop input[type=file]'), [await L.savePdf(turned, 'turned.pdf')]);
-    await until(() => main.querySelector('.side input[type=text]')?.checkVisibility()); main.querySelector('.side input[type=text]').value = 'stays private'; press('On all pages');
-    await until(() => /5 found/.test(main.innerText)); press('Save'); await until(() => made.some((b) => b instanceof File));
-    const f = made.find((b) => b instanceof File);
-    add('Blacked-out words are gone from the file', !await hidden(f, 'stays private') && !await hidden(f, 'secret-1'), 'they are still in there');
-    const dark = [], view = (deg, w, h, [x, y]) => ({ 0: [x, h - y], 90: [y, x], 180: [w - x, y], 270: [h - y, w - x] })[deg];
-    for await (const p of P.pictures(f, { dpi: 72 })) { const deg = [90, 180, 270, 0, 0][p.i], [x, y] = view(deg, 595, 842, [150, 704]), d = p.canvas.getContext('2d').getImageData(Math.round(x), Math.round(y), 1, 1).data; dark.push(d[0] + d[1] + d[2] < 90); }
-    add('The black boxes are on the words, on turned pages too', dark.length === 5 && dark.every(Boolean), dark);
-  } finally { URL.createObjectURL = create; HTMLAnchorElement.prototype.click = click; location.hash = '#/'; }
+  const f = await T.blackout('pdf-redact', await L.savePdf(turned, 'turned.pdf'), 'stays private', 5);
+  add('Blacked-out words are gone from the file', !await hidden(f, 'stays private') && !await hidden(f, 'secret-1'), 'they are still in there');
+  const dark = [], view = (deg, w, h, [x, y]) => ({ 0: [x, h - y], 90: [y, x], 180: [w - x, y], 270: [h - y, w - x] })[deg];
+  for await (const p of P.pictures(f, { dpi: 72 })) { const deg = [90, 180, 270, 0, 0][p.i], [x, y] = view(deg, 595, 842, [150, 704]), d = p.canvas.getContext('2d').getImageData(Math.round(x), Math.round(y), 1, 1).data; dark.push(d[0] + d[1] + d[2] < 90); }
+  add('The black boxes are on the words, on turned pages too', dark.length === 5 && dark.every(Boolean), dark);
 
   /* ---------- sound and video ---------- */
   const snd = await import('/sound.js'), { synth } = await import('/tools/utilities.js'), M = await import('mediabunny');

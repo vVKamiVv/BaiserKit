@@ -22,10 +22,12 @@ export function opener(root, files, label, show) {
 }
 
 // Every place where the words stand inside an element, across the pieces that pdf.js cuts lines into.
+// Small letters, at the same places as before: "İ" would become two.
+const small = (s) => Array.from(s, (c) => c.toLowerCase().slice(0, c.length)).join('');
 export function ranges(el, query) {
-  const q = query.trim().toLowerCase(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [], out = [];
+  const q = small(query.trim()), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [], out = [];
   let s = '';
-  while (walk.nextNode()) { nodes.push([s.length, walk.currentNode]); s += walk.currentNode.data.toLowerCase(); }
+  while (walk.nextNode()) { nodes.push([s.length, walk.currentNode]); s += small(walk.currentNode.data); }
   const node = (x) => nodes.findLast(([from]) => from <= x);
   if (q) for (let a = s.indexOf(q); a >= 0; a = s.indexOf(q, a + q.length)) { const r = document.createRange(), [f1, n1] = node(a), [f2, n2] = node(a + q.length - 1); r.setStart(n1, a - f1); r.setEnd(n2, a + q.length - f2); out.push(r); }
   return out;
@@ -62,10 +64,10 @@ export function viewer(root, { files = [] }) {
     const cur = hits[hit]; if (cur?.i === i) { const r = p.ranges[cur.n]; if (r) { CSS.highlights.set('found', new Highlight(r)); const b = r.getBoundingClientRect(), a = scroll.getBoundingClientRect(); if (b.top < a.top + 40 || b.bottom > a.bottom - 40) scroll.scrollTop += b.top - a.top - a.height / 3; } }
   }
   async function search() {
-    const q = find.value.trim().toLowerCase();
+    const q = small(find.value.trim());
     hits = []; hit = -1; CSS.highlights.clear();
-    if (q) for (const [i, p] of pages.entries()) { texts[i] ??= (await p.page.getTextContent()).items.map((x) => x.str ?? '').join('').toLowerCase(); let n = 0; for (let a = texts[i].indexOf(q); a >= 0; a = texts[i].indexOf(q, a + q.length)) hits.push({ i, n: n++ }); }
-    if (q !== find.value.trim().toLowerCase()) return;
+    if (q) for (const [i, p] of pages.entries()) { texts[i] ??= small((await p.page.getTextContent()).items.map((x) => x.str ?? '').join('')); let n = 0; for (let a = texts[i].indexOf(q); a >= 0; a = texts[i].indexOf(q, a + q.length)) hits.push({ i, n: n++ }); }
+    if (q !== small(find.value.trim())) return;
     if (hits.length) step(1); else { found.textContent = q ? 'Not found' : ''; pages.forEach((p) => p.job && mark(p)); }
   }
   function step(d) { if (!hits.length) return; hit = (hit + d + hits.length) % hits.length; found.textContent = `${hit + 1} of ${hits.length}`; const { i } = hits[hit]; if (Math.abs(here() - i) > 0) go(i); if (pages[i].job) mark(pages[i]); }

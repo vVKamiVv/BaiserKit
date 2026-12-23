@@ -155,10 +155,11 @@ export const pdfEditor = (mode) => (root, { files = [] } = {}) => {
       for (const p of all ? sizes.keys() : [i]) {
         const page = await js.getPage(p + 1), vp = page.getViewport({ scale: 1 }), el = h('div', { class: 'textLayer', style: { position: 'fixed', inset: 'auto', left: '0', top: '0', width: `${vp.width}px`, height: `${vp.height}px`, visibility: 'hidden' } });
         el.style.setProperty('--total-scale-factor', 1); document.body.append(el);
-        await new TextLayer({ textContentSource: page.streamTextContent(), container: el, viewport: vp }).render();
-        const o = el.getBoundingClientRect();
-        for (const r of ranges(el, word)) { n++; for (const x of r.getClientRects()) if (x.width > 0.5) marks[p].push({ t: 'redact', color: '#000000', x: x.left - o.left - 1.5, y: x.top - o.top - 1.5, w: x.width + 3, h: x.height + 3 }); }
-        el.remove();
+        try {
+          await new TextLayer({ textContentSource: page.streamTextContent(), container: el, viewport: vp }).render();
+          const o = el.getBoundingClientRect();
+          for (const r of ranges(el, word)) { n++; for (const x of r.getClientRects()) if (x.width > 0.5) marks[p].push({ t: 'redact', color: '#000000', x: x.left - o.left - 1.5, y: x.top - o.top - 1.5, w: x.width + 3, h: x.height + 3 }); }
+        } finally { el.remove(); }
       }
       info.textContent = n ? `${n} found. Check every page before you save.` : 'Not found in the text. Words inside pictures and scans have to be covered by hand.';
       if (n) { hist.push(); b.sync(); b.draw(); }
@@ -171,9 +172,11 @@ export const pdfEditor = (mode) => (root, { files = [] } = {}) => {
 
   /* saving */
   const flat = tickBox('Make form fields and notes part of the page', false, () => {}), tidy = tickBox('Also remove author, title and other hidden details', mode === 'redact', () => {}), ticked = (el) => el.querySelector('input').checked;
+  let bare = false; // whether the last file had something blacked out
   async function build() {
-    const P = await import('../pdf.js'), doc = await editPdf(src, password), write = P.writer(doc), black = [];
+    const P = await import('../pdf.js'), doc = await editPdf(src, password), write = P.writer(doc), black = [...marks.keys()].filter((n) => marks[n].some((o) => o.t === 'redact')).map((n) => doc.getPage(n));
     if (Object.keys(answers).length) fill(doc, P);
+    bare = black.length > 0; if (bare) { P.wipe(doc, black); await P.flatten(doc, { notes: false }); }
     for (const [n, list] of marks.entries()) {
       if (!list.length) continue;
       const page = doc.getPage(n);
@@ -182,25 +185,24 @@ export const pdfEditor = (mode) => (root, { files = [] } = {}) => {
         const p = await js.getPage(n + 1), { w, h: ht } = sizes[n], c = await renderPage(p, Math.min(200 / 72, 9000 / Math.max(w, ht))), g = c.getContext('2d');
         g.scale(c.width / w, c.height / ht);
         [...list.filter((o) => o.t !== 'redact'), ...list.filter((o) => o.t === 'redact').map((o) => ({ ...o, a: 100, r: 0 }))].forEach((o) => paint(g, o));
-        black.push(page); await P.repaint(doc, page, c); continue;
+        await P.repaint(doc, page, c); continue;
       }
       await P.on(page, async (s) => { for (const o of list) await place(P, doc, page, s, o, write); });
       const s = P.visual(page);
       for (const o of list) if (o.t === 'note') P.comment(doc, page, s.at(o.x, s.h - o.y - o.h), s.at(o.x + o.w, s.h - o.y), o.body, rgb(o.color).map((x) => x / 255));
     }
-    if (black.length) P.untag(doc);
-    if (ticked(tidy)) P.forget(doc);
+    if (bare) await P.scrub(doc); else if (ticked(tidy)) await P.forget(doc);
     if (ticked(flat)) await P.flatten(doc);
     await P.prune(doc);
-    if (password) doc.encrypt({ algorithm: 'AES-256', userPassword: password, ownerPassword: password });
+    if (password) doc.encrypt({ algorithm: 'AES-256', permissions: P.ALLOWED, userPassword: password, ownerPassword: password });
     return savePdf(doc, `${base(src.name)}-${{ sign: 'signed', redact: 'redacted' }[mode] ?? 'edited'}.pdf`);
   }
-  const done = (label, then, said, cls) => { const el = btn(label, async () => { el.disabled = true; err.hidden = true; try { const f = await build(); then(f); info.textContent = `${said}${f.name}, ${size(f.size)}${password ? ', with the same password' : ''}`; } catch (e) { problem(e); } el.disabled = false; }, { class: cls }); return el; };
+  const done = (label, then, said, cls) => { const el = btn(label, async () => { el.disabled = true; err.hidden = true; try { const f = await build(); then(f); info.textContent = `${said}${f.name}, ${size(f.size)}${password ? ', with the same password' : ''}.${bare ? ' Bookmarks, attached files and hidden details went too, because they can repeat the words. Form fields are now part of the pages.' : ''}`; } catch (e) { problem(e); } el.disabled = false; }, { class: cls }); return el; };
   async function organise() {
     try {
       const f = marks.some((l) => l.length) || filled ? await build() : src, host = h('div', { class: 'studio' });
       work.hidden = true; host.append(h('div', { class: 'copyrow' }, btn('Back to the page', () => { host.remove(); work.hidden = false; b.draw(); }, S)));
-      root.append(host); organizer(host, { files: [f] }, { password, done: async (r) => { host.remove(); await start(await openPdf(r), makeFile(r, src.name)); } });
+      root.append(host); organizer(host, { files: [f] }, { password, done: async (r) => { host.remove(); await start(await openPdf(r), makeFile(r, src.name), password); } });
     } catch (e) { problem(e); }
   }
 

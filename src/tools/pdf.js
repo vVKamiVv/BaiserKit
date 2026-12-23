@@ -58,7 +58,7 @@ T('pdf-split', 'Split PDF', 'One PDF into several', { how: pick('Cut', [['every'
 }, 'separate cut', { go: 'Split' });
 T('pdf-extract', 'Extract Pages', 'Take some pages out into a new PDF', { pages: pages('Pages to take', { ph: 'For example 1, 3-5' }), each: check('One file for every page') }, async (v, ctx) => { const P = await lib(), src = await editPdf(v.file), l = v.pages.trim() ? pageList(v.pages, src.getPageCount()) : fail('Choose the pages to take.'); if (!v.each) { const f = await P.finish(await P.part(src, l), `${base(v.file.name)}-extract.pdf`); return f; } const out = []; for (const [i, p] of l.entries()) { ctx.progress(i / l.length); if (ctx.signal.aborted) break; out.push(await P.finish(await P.part(src, [p]), `${base(v.file.name)}-page-${p + 1}.pdf`)); } return out; }, 'save pages', { go: 'Extract' });
 T('pdf-extract-odd-even', 'Extract Odd or Even Pages', 'Every second page as its own PDF', { which: pick('Pages', [['odd', 'Odd: 1, 3, 5 …'], ['even', 'Even: 2, 4, 6 …'], ['both', 'Both, as two files']]) }, async (v) => { const P = await lib(), src = await editPdf(v.file), n = src.getPageCount(), make = async (k) => { const l = range(n).filter((i) => i % 2 === (k === 'odd' ? 0 : 1)); if (!l.length) fail('This PDF has only one page.'); const f = await P.finish(await P.part(src, l), `${base(v.file.name)}-${k}.pdf`); return f; }; return v.which === 'both' ? [await make('odd'), await make('even')] : make(v.which); }, 'double sided');
-const rest = (doc, drop, P) => { const keep = doc.getPageIndices().filter((i) => !drop.has(i)); if (!keep.length) fail('At least one page has to stay.'); P.arrange(doc, keep); return `${n2(drop.size, 'page')} deleted.`; };
+const rest = (doc, drop, P) => { const keep = doc.getPageIndices().filter((i) => !drop.has(i)); if (!keep.length) fail('At least one page has to stay.'); P.arrange(doc, keep); return `${n2(drop.size, 'page')} deleted.${P.get(P.get(doc.catalog, 'Names'), 'EmbeddedFiles') ? ' The files attached to this PDF are still in it.' : ''}`; };
 E('pdf-delete-pages', 'Delete Pages', 'Remove the pages you pick', 'shorter', { pages: pages('Pages to delete', { ph: 'For example 2, 5-7' }) }, (doc, v, P) => rest(doc, new Set(some(v.pages, doc, 'delete')), P), 'remove', { go: 'Delete' });
 E('pdf-delete-blank', 'Remove Pages by Range', 'Remove a run of pages, or all empty ones', 'shorter', { how: pick('Remove', [['range', 'From one page to another'], ['blank', 'Empty pages']]), a: numb('From page', 2, { min: 1, step: 1, when: (v) => v.how === 'range' }), b: numb('To page', 3, { min: 1, step: 1, when: (v) => v.how === 'range' }) }, async (doc, v, P, ctx) => {
   if (v.how === 'range') return rest(doc, new Set(pageList(`${Math.min(v.a, v.b)}-${Math.max(v.a, v.b)}`, doc.getPageCount())), P);
@@ -111,7 +111,7 @@ E('pdf-margins', 'PDF Margins', 'Add white space around the pages, or cut some o
   }
   return [v.t, v.r, v.b, v.l].some((x) => x < 0) && 'What lies outside is hidden, not deleted. Use Redact PDF for private content.';
 }, 'space border padding');
-const firstPage = async (v, i = 0) => { const d = await openPdf(v.file), n = clamp(Math.round(i), 0, d.numPages - 1), p = await d.getPage(n + 1), c = await renderPage(p, Math.min(1.6, 1600 / Math.max(...p.getViewport({ scale: 1 }).viewBox.slice(2)))); d.loadingTask.destroy(); return c; };
+const firstPage = async (v, i = 0) => { const d = await openPdf(v.file); try { const p = await d.getPage(clamp(Math.round(i), 0, d.numPages - 1) + 1), s = p.getViewport({ scale: 1 }); return await renderPage(p, Math.min(1.6, 1600 / Math.max(s.width, s.height))); } finally { d.loadingTask.destroy(); } };
 const keyOf = (v) => v.file && `${v.file.name}/${v.file.size}/${v.file.lastModified}/${v.p ?? ''}`;
 E('pdf-crop', 'Crop PDF', 'Cut the pages to a smaller area', 'cropped', { p: numb('Show page', 1, { min: 1, step: 1 }), box: rects('Area to keep', (v) => firstPage(v, v.p - 1), { key: keyOf }), pages: pages('Crop these pages') }, (doc, v, P) => {
   const [a] = v.box; if (!a) fail('Draw the area to keep first.');
@@ -177,10 +177,10 @@ T('pdf-compress', 'Compress PDF', 'Make the file smaller', { how: pick('How', [[
   return parts(f, said);
 }, 'shrink reduce size', { go: 'Compress' });
 E('pdf-flatten', 'Flatten PDF', 'Form fields and notes become part of the page', 'flat', { forms: check('Form fields', true), notes: check('Notes, highlights and drawings', true) }, async (doc, v, P) => { if (!v.forms && !v.notes) fail('Choose what to flatten.'); const n = await P.flatten(doc, v); return n ? `${n2(n, 'item')} flattened.` : 'There was nothing to flatten in this file.'; }, 'form annotations');
-E('pdf-remove-metadata', 'Remove PDF Metadata', 'Author, title, program and dates are taken out', 'clean', {}, (doc, v, P) => { const n = P.forget(doc); return n ? `${n2(n, 'detail')} removed. The pages are unchanged.` : 'There were no hidden details in this file.'; }, 'privacy author');
+E('pdf-remove-metadata', 'Remove PDF Metadata', 'Author, title, program, dates and the details inside photos are taken out', 'clean', {}, async (doc, v, P) => { const n = await P.forget(doc); return n ? `${n2(n, 'detail')} removed. The pages are unchanged.` : 'There were no hidden details in this file.'; }, 'privacy author');
 const PW = { user: pass('Password to open it'), user2: pass('The same password again') };
 const same = (v) => { if (!v.user) fail('Choose a password.'); if (v.user !== v.user2) fail('The two passwords are not the same.'); };
-const lock = async (doc, P, o, name) => { await P.prune(doc); doc.encrypt({ algorithm: 'AES-256', ...o }); return savePdf(doc, name); };
+const lock = async (doc, P, o, name) => { await P.prune(doc); doc.encrypt({ algorithm: 'AES-256', permissions: P.ALLOWED, ...o }); return savePdf(doc, name); };
 const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('');
 T('pdf-protect', 'Protect PDF', 'Ask for a password when it is opened', { ...PW }, async (v) => { same(v); const P = await lib(); return parts(await lock(await editPdf(v.file), P, { userPassword: v.user, ownerPassword: v.user }, `${base(v.file.name)}-protected.pdf`), 'Encrypted with AES-256. Nobody can open it without the password, and nobody can recover the password either.'); }, 'encrypt lock password', { go: 'Protect' });
 T('pdf-unlock', 'Unlock PDF', 'Save a copy that opens without a password', { password: pass('Its password', { hint: 'Leave empty if the file opens by itself but does not allow printing or copying' }) }, async (v) => { const P = await lib(), doc = await editPdf(v.file, v.password); delete doc.context.trailerInfo.Encrypt; return P.finish(doc, `${base(v.file.name)}-unlocked.pdf`); }, 'decrypt remove password', { go: 'Unlock' });
@@ -197,14 +197,15 @@ T('pdf-to-png', 'PDF to PNG', 'Every page as a sharp PNG', { dpi: DPI, clear: CL
 T('pdf-to-webp', 'PDF to WebP', 'Every page as a small WebP', { dpi: DPI, q: Q, clear: CLEAR, pages: pages('Pages') }, (v, ctx) => shots(v, ctx, 'webp'), 'picture', S);
 T('pdf-screenshot', 'PDF Screenshot', 'One part of a page as a picture', { p: numb('Page', 1, { min: 1, step: 1 }), box: rects('Part to save', (v) => firstPage(v, v.p - 1), { key: keyOf }), dpi: { ...DPI, def: '300' }, fmt: pick('Format', [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']]) }, async (v) => { const P = await lib(), [a] = v.box; if (!a) fail('Draw the part to save first.'); for await (const p of P.pictures(v.file, { pages: String(v.p), dpi: +v.dpi })) { const c = canvas(Math.max(1, a.w * p.canvas.width), Math.max(1, a.h * p.canvas.height)); c.getContext('2d').drawImage(p.canvas, -a.x * p.canvas.width, -a.y * p.canvas.height); const f = await encode(c, v.fmt, 92, `${base(v.file.name)}-p${v.p}`); f.info = `${c.width} × ${c.height}`; return f; } }, 'snip clip region');
 T('pdf-images', 'Extract Images', 'The pictures inside a PDF, in their own size', { pages: pages('Pages'), min: numb('Leave out pictures smaller than (pixels)', 40, { min: 1, step: 1 }), fmt: pick('Save as', [['png', 'PNG'], ['jpg', 'JPEG']]) }, async (v, ctx) => {
-  const { OPS } = await import('pdfjs-dist'), doc = await openPdf(v.file), list = [...new Set(pageList(v.pages, doc.numPages))], out = [], seen = new Set(); let small = 0;
+  const { OPS } = await import('pdfjs-dist'), doc = await openPdf(v.file), list = [...new Set(pageList(v.pages, doc.numPages))], out = [], seen = new Set(); let small = 0, bad = 0;
   try {
     for (const [n, i] of list.entries()) {
       ctx.progress(n / list.length, `Page ${i + 1}`); if (ctx.signal.aborted) break;
       const page = await doc.getPage(i + 1), ops = await page.getOperatorList();
       for (const [k, fn] of ops.fnArray.entries()) {
         const a = ops.argsArray[k]; if (fn !== OPS.paintImageXObject && fn !== OPS.paintInlineImageXObject) continue;
-        const id = typeof a[0] === 'string' ? a[0] : null, im = id ? await new Promise((ok) => { (id.startsWith('g_') ? page.commonObjs : page.objs).get(id, ok); }) : a[0];
+        const id = typeof a[0] === 'string' ? a[0] : null, im = id ? await new Promise((ok) => { ctx.signal.addEventListener('abort', () => ok(null), { once: true }); (id.startsWith('g_') ? page.commonObjs : page.objs).get(id, ok, () => ok(null)); }) : a[0];
+        if (!im) bad++;
         const w = im?.bitmap?.width ?? im?.width, ht = im?.bitmap?.height ?? im?.height, key = im?.ref ?? (id?.startsWith('g_') ? id : null); if (!w || (key && seen.has(key))) continue; if (key) seen.add(key);
         if (Math.min(w, ht) < v.min) { small++; continue; }
         const c = canvas(w, ht), g = c.getContext('2d');
@@ -214,14 +215,15 @@ T('pdf-images', 'Extract Images', 'The pictures inside a PDF, in their own size'
       page.cleanup();
     }
   } finally { doc.loadingTask.destroy(); }
-  return out.length ? out : note(small ? `Only pictures smaller than ${v.min} pixels were found.` : 'There are no pictures in these pages. Drawings made of lines are not pictures. Use PDF to Images for those.');
+  const lost = bad ? `${n2(bad, 'picture')} could not be read, so ${bad === 1 ? 'it is' : 'they are'} missing here.` : '';
+  return out.length ? (lost ? parts(...out, lost) : out) : note(lost || (small ? `Only pictures smaller than ${v.min} pixels were found.` : 'There are no pictures in these pages. Drawings made of lines are not pictures. Use PDF to Images for those.'));
 }, 'photos pictures save', S);
 tool('images-to-pdf', 'Images to PDF', 'One page for every picture', { files: many('Drop pictures, in the order you want', IMG, { order: true }), paper: pick('Page size', [['fit', 'As big as the picture'], ...PAPERS]), turn: check('Turn the paper for wide pictures', true, { when: (v) => v.paper !== 'fit' }), m: numb('Margin (mm)', 0, { min: 0, max: 100 }), fill: check('Fill the page and cut the edges', false, { when: (v) => v.paper !== 'fit' }), q: slide('Quality', 92, 30, 100, 1, { hint: 'JPEG pictures are kept as they are' }) }, async (v, ctx) => {
   const P = await lib(), out = await newPdf(), m = mm(v.m);
   for (const [i, f] of v.files.entries()) {
     ctx.progress(i / v.files.length, f.name); if (ctx.signal.aborted) return '';
     // JPEGs go in unchanged, without their private details. Turned ones and all other kinds are drawn once.
-    const c = await loadImage(f), jpg = ['jpg', 'jpeg'].includes(ext(f.name)) ? await stripMeta(f).catch(() => null) : null, solid = !jpg?.file && !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((x, k) => k % 4 === 3 && x < 255);
+    const c = await loadImage(f), as = ['jpg', 'jpeg'].includes(ext(f.name)) ? await stripMeta(f).catch(() => null) : null, jpg = as?.turn === 1 ? as : null, solid = !jpg?.file && !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((x, k) => k % 4 === 3 && x < 255);
     const pic = jpg?.file ? await out.embedJpg(await bytesOf(jpg.file)) : await P.picture(out, c, solid && c.width * c.height > 250_000 ? v.q / 100 : 0);
     let [W, H] = v.paper === 'fit' ? [pic.width * 0.75 + 2 * m, pic.height * 0.75 + 2 * m] : PAPER[v.paper]; if (v.paper !== 'fit' && v.turn && pic.width > pic.height) [W, H] = [H, W];
     const w = W - 2 * m, ht = H - 2 * m; if (w < 1 || ht < 1) fail('The margin is too big for this paper.');
@@ -280,7 +282,7 @@ T('pdf-color-space', 'PDF Colour Spaces', 'RGB, CMYK or grey? Checked for pictur
   const P = await lib(), doc = await editPdf(v.file), pics = P.imagesOf(doc).map(([, o]) => ({ Space: P.get(o, 'ImageMask') ? 'Mask' : P.spaceOf(P.get(o, 'ColorSpace')).name, Width: +P.get(o, 'Width'), Height: +P.get(o, 'Height'), Bits: P.get(o, 'BitsPerComponent')?.asNumber?.() ?? 1, Size: size(o.contents.length) })), named = new Set();
   // Drawing colours are read from the page itself: rg/RG, g/G, k/K, and named spaces.
   const seen = { RGB: 0, Grey: 0, CMYK: 0 };
-  for (const page of doc.getPages()) { const c = page.node.Contents(), l = c instanceof P.PDFArray ? range(c.size(), (i) => c.lookup(i)) : [c]; for (const s of l) if (s instanceof P.PDFStream) for (const t of P.tokens(P.plain(s)).list) { if (/^rg$/i.test(t.op)) seen.RGB++; else if (/^g$/i.test(t.op)) seen.Grey++; else if (/^k$/i.test(t.op)) seen.CMYK++; } const cs = P.get(page.node.Resources(), 'ColorSpace'); if (cs) for (const [k] of cs.entries()) named.add(P.spaceOf(cs.lookup(k)).name); }
+  for (const page of doc.getPages()) { const c = page.node.Contents(), l = c instanceof P.PDFArray ? range(c.size(), (i) => c.lookup(i)) : [c]; for (const s of l) if (s instanceof P.PDFStream) for (const t of P.tokens([P.plain(s)]).list) { if (/^rg$/i.test(t.op)) seen.RGB++; else if (/^g$/i.test(t.op)) seen.Grey++; else if (/^k$/i.test(t.op)) seen.CMYK++; } const cs = P.get(page.node.Resources(), 'ColorSpace'); if (cs) for (const [k] of cs.entries()) named.add(P.spaceOf(cs.lookup(k)).name); }
   const kinds = new Set([...pics.map((x) => x.Space).filter((x) => x !== 'Mask'), ...Object.entries(seen).filter(([, n]) => n).map(([k]) => k), ...named]), cmyk = [...kinds].some((x) => /CMYK/.test(x)), rgb = [...kinds].some((x) => /RGB/.test(x));
   return parts({ Uses: [...kinds].join(', ') || 'No colours', 'Fit for': cmyk && !rgb ? 'Print' : cmyk ? 'Mixed. Ask your printer' : rgb ? 'Screens, and most printers' : 'Black and white print' }, pics.length ? rows(pics) : 'There are no pictures in this PDF.');
 }, 'rgb cmyk print');
@@ -304,13 +306,13 @@ T('pdf-attachments', 'PDF Attachments', 'Take files out of a PDF, or put some in
 }, 'embedded files attach extract');
 tool('pdf-compare', 'Compare PDFs', 'What changed between two versions', { a: F('Older version'), b: F('Newer version'), how: pick('Compare', [['words', 'The words'], ['look', 'How the pages look']]) }, async (v, ctx) => {
   if (v.how === 'words') { const [a, b] = await Promise.all([texts(v.a), texts(v.b)]), join = (l) => l.map((x) => x.text).join('\n'); if (!join(a).trim() && !join(b).trim()) return note(NO_TEXT); return parts(a.length !== b.length && `The older version has ${n2(a.length, 'page')}, the newer one ${b.length}.`, join(a) === join(b) ? 'The words are the same in both files.' : await diffView(join(a), join(b), 'lines')); }
-  const P = await lib(), old = P.pictures(v.a, { dpi: 110 }), fresh = P.pictures(v.b, { dpi: 110 }, ctx), out = [], list = [];
-  for (let i = 1; ; i++) {
+  const P = await lib(), old = P.pictures(v.a, { dpi: 110 }, ctx), fresh = P.pictures(v.b, { dpi: 110 }, ctx), out = [], list = [];
+  try { for (let i = 1; ; i++) {
     const [x, y] = [(await old.next()).value, (await fresh.next()).value]; if (!x && !y) break;
     if (!x || !y) { list.push({ Page: i, Changed: x ? 'Only in the older version' : 'Only in the newer version' }); continue; }
     const W = Math.max(x.canvas.width, y.canvas.width), H = Math.max(x.canvas.height, y.canvas.height), [p, q] = [x, y].map((s) => contain(s.canvas, W, H, '#ffffff').getContext('2d').getImageData(0, 0, W, H)), c = canvas(W, H), g = c.getContext('2d'), im = g.createImageData(W, H); let n = 0;
     for (let k = 0; k < im.data.length; k += 4) { const la = p.data[k] * 0.3 + p.data[k + 1] * 0.59 + p.data[k + 2] * 0.11, lb = q.data[k] * 0.3 + q.data[k + 1] * 0.59 + q.data[k + 2] * 0.11, d = Math.abs(p.data[k] - q.data[k]) + Math.abs(p.data[k + 1] - q.data[k + 1]) + Math.abs(p.data[k + 2] - q.data[k + 2]) > 90; if (d) n++; const s = 200 + lb * 0.215; im.data.set(d ? (lb > la ? [217, 43, 107, 255] : [20, 140, 70, 255]) : [s, s, s, 255], k); }
     list.push({ Page: i, Changed: n ? pct((n / (W * H)) * 100, 2) : 'No' }); if (n) { g.putImageData(im, 0, 0); out.push(h('h3', {}, `Page ${i}`), stage(c)); }
-  }
+  } } finally { await Promise.all([old.return(), fresh.return()]); }
   return parts(out.length ? 'Red was removed, green was added.' : list.every((x) => x.Changed === 'No') ? 'The pages look the same.' : null, rows(list), ...out);
 }, { tags: 'diff difference versions' });

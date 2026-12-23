@@ -193,6 +193,26 @@
     const refuses = async (name, fn) => { try { const r = await fn(); add(name, false, `went through: ${words(r)}`); } catch (e) { add(name, e instanceof L.UserError, e.stack); } };
     return { add, is, words, says, refuses };
   };
-  window.T = { checks, texture, open, call, sample, flat, filesOf, pdfText, L, wait, give, picture, ids: [...tools.values()].map((t) => ({ id: t.id, cat: t.cat })) };
+  // Looks for words in every part of a PDF, also in parts that no page shows. pdf-lib writes text as hex, with one or two bytes a letter.
+  async function hidden(f, s, pw) {
+    const P = await import('/pdf.js'), open = (o) => { try { return P.plain(o); } catch { return o.contents; } }; // a JPEG stays as it is
+    const d = await L.editPdf(f, pw), hex = [2, 4].map((w) => [...s].map((c) => c.charCodeAt(0).toString(16).padStart(w, '0')).join('').toUpperCase()); let all = '';
+    for (const [, o] of d.context.enumerateIndirectObjects()) { all += o instanceof P.PDFStream ? `${o.dict} ${new TextDecoder('latin1').decode(open(o))}` : String(o); all += '\n'; }
+    return all.includes(s) || hex.some((x) => all.toUpperCase().includes(x));
+  }
+  // Blacks out words through the real screen and returns the saved file.
+  async function blackout(id, f, word, count) {
+    const made = [], create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click; URL.createObjectURL = (b) => { made.push(b); return create.call(URL, b); }; HTMLAnchorElement.prototype.click = () => {};
+    try {
+      location.hash = `#/${id}`; await wait(200);
+      const main = document.getElementById('main'), press = (t) => [...main.querySelectorAll('button')].find((b) => b.textContent.trim() === t).click(), until = async (fn) => { for (let i = 0; i < 300 && !fn(); i++) await wait(50); }, field = () => main.querySelector('.side input[placeholder^="A name"]');
+      give(main.querySelector('.drop input[type=file]'), [f]);
+      await until(() => main.querySelector('.side')?.checkVisibility()); if (!field()) press('Find words');
+      await until(field); field().value = word; press('On all pages');
+      await until(() => main.innerText.includes(`${count} found`)); press('Save'); await until(() => made.some((b) => b instanceof File));
+      return made.find((b) => b instanceof File);
+    } finally { URL.createObjectURL = create; HTMLAnchorElement.prototype.click = click; location.hash = '#/'; }
+  }
+  window.T = { checks, hidden, blackout, texture, open, call, sample, flat, filesOf, pdfText, L, wait, give, picture, ids: [...tools.values()].map((t) => ({ id: t.id, cat: t.cat })) };
   return window.T.ids;
 })();
