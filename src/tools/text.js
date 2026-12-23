@@ -54,21 +54,22 @@ T('line-numbers', 'Line Numbers', 'Add a number to every line, or take them off'
 
 /* ---------- cleaning ---------- */
 const straight = (s) => s.replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'").replace(/[\u201c\u201d\u201e\u201f\u2033\u00ab\u00bb]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/\u00a0/g, ' ');
+const htmlText = (s) => { const d = new DOMParser().parseFromString(s, 'text/html'); d.querySelectorAll('script,style').forEach((x) => x.remove()); return d.body.textContent; };
 T('text-cleaner', 'Text Cleaner', 'Trim, dedupe, sort and tidy messy text in one go', (s, v) => {
-  if (v.html) s = new DOMParser().parseFromString(s, 'text/html').body.textContent;
+  if (v.html) s = htmlText(s);
   if (v.quotes) s = straight(s);
   if (v.hidden) s = s.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]/g, '');
   let l = lines(s);
   if (v.spaces) l = l.map((x) => x.replace(/[^\S\n]+/g, ' '));
   if (v.trim) l = l.map((x) => x.trim());
-  if (v.dedupe) l = l.filter((x, i) => !x.trim() || l.indexOf(x) === i);
+  if (v.dedupe) { const seen = new Set(); l = l.filter((x) => !x.trim() || (!seen.has(x) && seen.add(x))); }
   if (v.empty) l = l.filter((x) => x.trim());
   if (v.sort) l.sort(new Intl.Collator(undefined, { numeric: true }).compare);
   return l.join(v.join ? ' ' : '\n');
 }, '  \u201cHello\u201d   world \n\n\n  \u201cHello\u201d   world \n<b>bold</b>  text ', { trim: check('Trim every line', true), spaces: check('Collapse repeated spaces', true), empty: check('Remove empty lines', true), dedupe: check('Remove duplicate lines'), sort: check('Sort lines'), quotes: check('Straighten quotes and dashes'), hidden: check('Remove invisible characters', true), html: check('Strip HTML tags'), join: check('Join into one line') });
 T('trim-whitespace', 'Trim Whitespace', 'Remove spaces at the start and end of every line', (s, v) => perLine((x) => (v.side === 'start' ? x.trimStart() : v.side === 'end' ? x.trimEnd() : x.trim()))(s), '   indented   \n  text  ', { side: pick('Trim', [['both', 'Both ends'], ['start', 'Start only'], ['end', 'End only']]) });
 T('remove-extra-spaces', 'Remove Extra Spaces', 'Turn repeated spaces and tabs into one', (s) => perLine((x) => x.replace(/[^\S\n]+/g, ' ').trim())(s), 'too    many \t spaces   here');
-T('strip-html-tags', 'Strip HTML Tags', 'Keep only the text of an HTML snippet', (s, v) => { const d = new DOMParser().parseFromString(v.breaks ? s.replace(/<(br|\/p|\/div|\/h[1-6]|\/li|\/tr)\b[^>]*>/gi, '$&\n') : s, 'text/html'); d.querySelectorAll('script,style').forEach((x) => x.remove()); return d.body.textContent.replace(/\n{3,}/g, '\n\n').trim(); }, '<h1>Title</h1><p>Some <b>bold</b> text &amp; more.</p>', { breaks: check('Keep line breaks', true) });
+T('strip-html-tags', 'Strip HTML Tags', 'Keep only the text of an HTML snippet', (s, v) => htmlText(v.breaks ? s.replace(/<(br|\/p|\/div|\/h[1-6]|\/li|\/tr)\b[^>]*>/gi, '$&\n') : s).replace(/\n{3,}/g, '\n\n').trim(), '<h1>Title</h1><p>Some <b>bold</b> text &amp; more.</p>', { breaks: check('Keep line breaks', true) });
 T('smart-quotes', 'Smart Quotes to Straight', 'Swap curly quotes for straight ones, or the other way round', (s, v) => (v.to === 'straight' ? straight(s) : s.replace(/(^|[\s([{\u2014-])"/g, '$1\u201c').replace(/"/g, '\u201d').replace(/(^|[\s([{\u2014-])'/g, '$1\u2018').replace(/'/g, '\u2019')), '\u201cIt\u2019s fine\u201d \u2014 she said\u2026', { to: pick('Convert to', [['straight', 'Straight "quotes"'], ['curly', 'Curly \u201cquotes\u201d']]) });
 T('find-replace', 'Find & Replace', 'Replace text, with regular expressions if you want', async (s, v) => {
   if (!v.find) return s;
@@ -167,7 +168,7 @@ T('markdown-preview', 'Markdown Preview', 'Render a Markdown file the full width
 T('markdown-to-html', 'Markdown to HTML', 'Convert Markdown to clean HTML', async (s) => codeView(await markdown(s), 'xml', 'page.html'), MD);
 T('html-to-markdown', 'HTML to Markdown', 'Convert HTML to Markdown', async (s) => { const TD = (await import('turndown')).default; return code(new TD({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' }).turndown(s), 'page.md'); }, '<h2>Title</h2><p>Some <strong>bold</strong> text and a <a href="https://example.com">link</a>.</p><ul><li>One</li><li>Two</li></ul>');
 const heads = (s) => { let fence = false; return lines(s).flatMap((l) => { if (/^\s*(```|~~~)/.test(l)) fence = !fence; const m = !fence && l.match(/^(#{1,6})\s+(.+?)\s*#*$/); return m ? [{ level: m[1].length, text: m[2].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '') }] : []; }); };
-T('markdown-toc', 'Markdown TOC Generator', 'Make a linked table of contents from the headings', (s, v) => { const seen = {}; const l = heads(s).filter((x) => x.level >= v.from && x.level <= v.to); const min = Math.min(...l.map((x) => x.level)); return l.length ? l.map((x) => { let id = x.text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'); const n = seen[id] ?? 0; seen[id] = n + 1; if (n) id += `-${n}`; return `${'  '.repeat(x.level - min)}- [${x.text}](#${id})`; }).join('\n') : 'No headings found'; }, MD, { from: numb('From level', 1, { min: 1, max: 6 }), to: numb('To level', 3, { min: 1, max: 6 }) });
+T('markdown-toc', 'Markdown TOC Generator', 'Make a linked table of contents from the headings', (s, v) => { const seen = { __proto__: null }; const l = heads(s).filter((x) => x.level >= v.from && x.level <= v.to); const min = Math.min(...l.map((x) => x.level)); return l.length ? l.map((x) => { let id = x.text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'); const n = seen[id] ?? 0; seen[id] = n + 1; if (n) id += `-${n}`; return `${'  '.repeat(x.level - min)}- [${x.text}](#${id})`; }).join('\n') : 'No headings found'; }, MD, { from: numb('From level', 1, { min: 1, max: 6 }), to: numb('To level', 3, { min: 1, max: 6 }) });
 T('markdown-link-extractor', 'Markdown Link Extractor', 'List every link and image in a Markdown file', (s) => rows([...s.matchAll(/(!?)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|<(https?:[^>\s]+)>|^\s*\[([^\]]+)\]:\s*(\S+)/gm)].map((m) => ({ Kind: m[1] ? 'Image' : m[5] ? 'Reference' : 'Link', Text: m[2] ?? m[5] ?? '', Address: m[3] ?? m[4] ?? m[6] }))), MD);
 T('markdown-formatter', 'Markdown Formatter', 'Tidy spacing, lists and tables in Markdown', async (s, v) => code(await formatWith(s, 'markdown', ['markdown'], { proseWrap: v.wrap, printWidth: v.w }), 'formatted.md'), '# Title\n* one\n* two\n\n|a|b|\n|-|-|\n|1|long cell|', { wrap: pick('Long lines', [['preserve', 'Leave as they are'], ['always', 'Wrap'], ['never', 'Join']]), w: numb('Line width', 80, { min: 20, max: 400, step: 1, when: (v) => v.wrap === 'always' }) });
 

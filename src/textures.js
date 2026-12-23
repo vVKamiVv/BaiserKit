@@ -105,37 +105,46 @@ export function raw(b, { w, h, kind, layout, palette }) {
   return { w, h, data };
 }
 
+const MAX = 2 ** 28, TOO_BIG = 'The pictures in this file have more pixels together than the app can hold at once.'; // 1 GB as RGBA
+
 /* ---------- DDS ---------- */
 const DXGI = { 27: 'r8g8b8a8', 90: 'b8g8r8a8', 92: 'b8g8r8x8', 70: 'bc1', 73: 'bc2', 76: 'bc3', 79: 'bc4', 82: 'bc5', 94: 'bc6', 97: 'bc7', 28: 'r8g8b8a8', 29: 'r8g8b8a8', 24: 'r10g10b10a2', 87: 'b8g8r8a8', 91: 'b8g8r8a8', 88: 'b8g8r8x8', 93: 'b8g8r8x8', 85: 'b5g6r5', 86: 'b5g5r5a1', 115: 'b4g4r4a4', 61: 'l8', 65: 'a8', 49: 'r8g8', 35: 'r16g16', 56: 'l16', 11: 'r16g16b16a16', 71: 'bc1', 72: 'bc1', 74: 'bc2', 75: 'bc2', 77: 'bc3', 78: 'bc3', 80: 'bc4', 81: 'bc4s', 83: 'bc5', 84: 'bc5s', 95: 'bc6', 96: 'bc6s', 98: 'bc7', 99: 'bc7' };
 const FOUR = { DXT1: 'bc1', DXT2: 'bc2', DXT3: 'bc2', DXT4: 'bc3', DXT5: 'bc3', ATI1: 'bc4', BC4U: 'bc4', BC4S: 'bc4s', ATI2: 'bc5', BC5U: 'bc5', BC5S: 'bc5s' };
 export const NAMES = { ...Object.fromEntries(RAW.slice(22).map(([k, n]) => [k, n])), bc4s: 'BC4, signed', bc5s: 'BC5, signed', bc6: 'BC6H, bright colors cut off', bc6s: 'BC6H, signed, bright colors cut off' };
 // Channel masks as a format, such as b5g6r5.
 function fromMasks(bits, masks) {
+  if (![8, 16, 24, 32].includes(bits)) fail(`This DDS file has ${bits} bits for each pixel, which the app can't read.`);
   let out = ''; for (let i = 0; i < bits;) { const k = Object.keys(masks).find((c) => (masks[c] >>> i) & 1); let n = 1; while (i + n < bits && Object.keys(masks).find((c) => (masks[c] >>> (i + n)) & 1) === k) n++; if (k && n > 16) fail('This DDS file has more than 16 bits for a color, which the app can\'t show.'); out += (k ?? 'x') + n; i += n; }
   return out;
 }
 export function readDds(b) {
   const d = new DataView(b.buffer, b.byteOffset, b.length), u = (o) => d.getUint32(o, true); if (b.length < 128 || u(0) !== 0x20534444) fail('This is not a DDS file.');
-  const h = u(12), w = u(16), mips = Math.max(1, u(8) & 0x20000 ? u(28) : 1), flags = u(80), code = String.fromCharCode(...b.subarray(84, 88)), bits = u(88), caps = u(112); let at = 128, kind, layers = 1, depth = caps & 0x200000 ? Math.max(1, u(24)) : 1, cube = caps & 0x200 ? range(6, (i) => (caps >> (10 + i)) & 1).filter(Boolean).length : 0;
-  if (flags & 4 && code === 'DX10') { at = 148; kind = DXGI[u(128)] ?? fail(`This DDS file has a pixel format that the app can't show (DXGI number ${u(128)}).`); layers = Math.max(1, u(140)); if (u(136) & 4) cube = 6; } else if (flags & 4) kind = FOUR[code] ?? fail(`This DDS file has a pixel format that the app can't show (${/^[\w ]+$/.test(code) ? code : u(84)}).`);
+  const h = u(12), w = u(16), mips = Math.min(15, Math.max(1, u(8) & 0x20000 ? u(28) : 1)), flags = u(80), code = String.fromCharCode(...b.subarray(84, 88)), bits = u(88), caps = u(112); let at = 128, kind, layers = 1, depth = caps & 0x200000 ? Math.max(1, u(24)) : 1, cube = caps & 0x200 ? range(6, (i) => (caps >> (10 + i)) & 1).filter(Boolean).length : 0;
+  if (flags & 4 && code === 'DX10') { at = 148; if (b.length < at) fail('This DDS file is cut off.'); kind = DXGI[u(128)] ?? fail(`This DDS file has a pixel format that the app can't show (DXGI number ${u(128)}).`); layers = Math.max(1, u(140)); if (u(136) & 4) cube = 6; } else if (flags & 4) kind = FOUR[code] ?? fail(`This DDS file has a pixel format that the app can't show (${/^[\w ]+$/.test(code) ? code : u(84)}).`);
   else {
     const [r, g, bl, a] = [92, 96, 100, 104].map(u); // Some programs write wrong masks for grey, so the two usual kinds don't need them.
     kind = flags & 0x20000 ? (bits === 8 && !(flags & 1) ? 'l8' : bits === 16 && flags & 1 ? 'l8a8' : fromMasks(bits, { l: r, a: flags & 1 ? a : 0 })) : flags & 2 ? fromMasks(bits, { a }) : fromMasks(bits, { r, g, b: bl, a: flags & 1 ? a : 0 }); }
   if (!w || !h || w > 16384 || h > 16384) fail(`This DDS file says it is ${w} × ${h} pixels big, which can't be right.`);
   const level = (i) => sizeOf(kind.replace(/s$/, ''), Math.max(1, w >> i), Math.max(1, h >> i)) * Math.max(1, depth >> i), chain = range(mips, level).reduce((x, y) => x + y, 0), pictures = [], count = layers * (cube || 1);
+  if (w * h * depth * count > MAX) fail(TOO_BIG);
   for (let i = 0; i < count; i++) for (let z = 0; z < depth; z++) { const one = level(0) / depth, from = at + i * chain + z * one, part = b.subarray(from, from + one); if (part.length < one) fail('This DDS file is cut off.'); pictures.push({ w, h, data: /^bc/.test(kind) ? blocks(kind, part, w, h) : pixels(part, channels(kind), w * h) }); }
   return { pictures, kind, mips, cube, depth, layers };
 }
 
 /* ---------- TGA ---------- */
+const CUT = 'This TGA file is cut off.';
 function isTga(b) { return b.length > 18 && b[1] < 2 && [1, 2, 3, 9, 10, 11].includes(b[2]) && [8, 15, 16, 24, 32].includes(b[16]) && (b[1] === 1 || b[2] % 8 !== 1) && b[12] + b[13] * 256 > 0 && b[14] + b[15] * 256 > 0; }
 export function readTga(b) {
   if (!isTga(b)) fail('This is not a TGA file.');
   const u = (o) => b[o] + b[o + 1] * 256, w = u(12), h = u(14), bits = b[16], step = Math.ceil(bits / 8), type = b[2] & 7, colors = u(5), mapBits = b[7], alpha = b[17] & 15; let at = 18 + b[0];
   const kind = (n, a) => ({ 15: 'b5g5r5x1', 16: a ? 'b5g5r5a1' : 'b5g5r5x1', 24: 'b8g8r8', 32: a ? 'b8g8r8a8' : 'b8g8r8x8' })[n] ?? fail(`This TGA file has ${n} bits for each pixel, which the app can't read.`);
-  let palette = null; if (b[1]) { const n = Math.ceil(mapBits / 8) * colors, first = u(3); if (type === 1) { palette = new Uint8Array(1024); palette.set(pixels(b.subarray(at, at + n), channels(kind(mapBits, true)), colors).subarray(0, 1024 - first * 4), first * 4); } at += n; }
-  let data = b.subarray(at), n = w * h * step;
-  if (b[2] > 8) { const out = new Uint8Array(n); let o = 0, i = at; while (o < n && i < b.length) { const c = b[i++], len = ((c & 127) + 1) * step; if (c > 127) { for (let k = 0; k < len && o < n; k++) out[o++] = b[i + (k % step)]; i += step; } else { out.set(b.subarray(i, i + Math.min(len, n - o)), o); o += len; i += len; } } if (o < n) fail('This TGA file is cut off.'); data = out; } else if (data.length < n) fail('This TGA file is cut off.');
+  if ((type === 1 && bits !== 8) || (type === 3 && bits !== 8 && bits !== 16)) fail(`This TGA file has ${bits} bits for each pixel, which the app can't read.`);
+  if (w > 16384 || h > 16384) fail(`This TGA file says it is ${w} × ${h} pixels big, which can't be right.`);
+  let palette = null; if (b[1]) { const n = Math.ceil(mapBits / 8) * colors, first = u(3); if (at + n > b.length) fail(CUT); if (type === 1) { if (first > 255) fail('The palette of this TGA file has more than 256 colors, which the app can\'t read.'); palette = new Uint8Array(1024); palette.set(pixels(b.subarray(at, at + n), channels(kind(mapBits, true)), colors).subarray(0, 1024 - first * 4), first * 4); } at += n; }
+  let data = b.subarray(at); const n = w * h * step;
+  // Packed, 128 pixels need at least one pixel and one byte before it.
+  if (data.length < (b[2] > 8 ? Math.ceil((w * h) / 128) * (1 + step) : n)) fail(CUT);
+  if (b[2] > 8) { const out = new Uint8Array(n); let o = 0, i = at; while (o < n) { const c = b[i++], len = Math.min(((c & 127) + 1) * step, n - o), have = c > 127 ? step : len; if (!(i + have <= b.length)) fail(CUT); if (c > 127) for (let k = 0; k < len; k++) out[o + k] = b[i + (k % step)]; else out.set(b.subarray(i, i + len), o); o += len; i += have; } data = out; }
   const spec = type === 1 ? 'p8' : type === 3 ? (bits === 16 ? 'l8a8' : 'l8') : kind(bits, alpha > 0), flat = pixels(data, channels(spec), w * h, palette), out = new Uint8Array(flat.length), right = b[17] & 16, top = b[17] & 32;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const from = ((top ? y : h - 1 - y) * w + (right ? w - 1 - x : x)) * 4; out.set(flat.subarray(from, from + 4), (y * w + x) * 4); }
   return { pictures: [{ w, h, data: out }], kind: `${bits} bits${b[2] > 8 ? ', packed' : ''}${type === 1 ? ', palette' : ''}`, mips: 1, cube: 0, depth: 1, layers: 1 };

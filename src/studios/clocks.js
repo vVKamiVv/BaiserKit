@@ -17,7 +17,7 @@ function beep(freq, at = 0, dur = 0.15, vol = 0.3) {
 const chime = () => [0, 0.2, 0.4].forEach((t) => beep(880, t));
 
 export const world = (zones, here) => (root) => {
-  let list = store.get('clock-zones', [here, 'America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney']).filter((z) => zones.includes(z));
+  let list = store.get('clock-zones', [...new Set([here, 'America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'])]).filter((z) => zones.includes(z));
   const grid = h('div', { class: 'grid' });
   const sel = h('select', { 'aria-label': 'City or zone' }, zones.map((z) => h('option', { value: z }, z.replace(/_/g, ' '))));
   sel.value = 'Asia/Seoul';
@@ -136,6 +136,7 @@ export function metronome(root) {
   // Clicks are booked ahead on the audio clock, because timers alone are too uneven for a beat.
   const book = () => {
     const c = audio();
+    if (next < c.currentTime) next = c.currentTime; // the timer slept, so skip the beats that are over
     while (next < c.currentTime + 0.15) {
       const i = n++ % beats, wait = Math.max(0, next - c.currentTime);
       beep(i === 0 ? 1500 : 1000, wait, 0.05, 0.6);

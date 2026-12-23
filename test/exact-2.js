@@ -111,6 +111,39 @@
     await is('A glTF with its data in a second file', see([gltf('my%20data.bin'), bin], DONE), 'x.gltf · 1 triangle · 3 points · 1 part · 1 material · 6 × 5 × 0 units'); await is('A glTF without its data', see([gltf('https://example.com/far.bin')], DONE), '"x.gltf" needs https://example.com/far.bin. Drop the whole folder, or the files together.');
   }
 
+  /* ---------- found in the first review ---------- */
+  const C = await import('/calc.js'), U = await import('/tools/utilities.js'), D = await import('/tools/developer.js'), sum = (s, o) => { try { return C.evaluate(s, {}, o); } catch (e) { return e instanceof L.UserError ? 'refused' : e.stack; } };
+  for (const [s, want, o] of [['√9', 3], ['2√(16)!', 48], ['√9^2', 9], ['tan(90)', Infinity, { degrees: true }], ['sin(1800)', 0, { degrees: true }], ['sin()', 'refused'], ['gcd()', 'refused'], ['constructor', 'refused'], ['toString(1)', 'refused']]) await is(`Calculates ${s}`, sum(s, o), want);
+  for (const [s, want] of [['1:30:00', 5400], ['2 hours and 15 min', 8100], ['1h30m', 5400], ['1d', 86400]]) await is(`Duration ${s}`, U.duration(s), want);
+  for (const s of ['2 months', '500 ms']) await refuses(`Duration ${s}`, async () => U.duration(s));
+  await says('Hours to bill', 'invoice-hours', { list: 'Build 1:30:00\nWork 1.1\nPhase 2 setup 3h', rate: 100, up: '360', tax: 0 }, '"Task":"Build","Hours":"1.5"', '"Task":"Work","Hours":"1.1"', '"Task":"Phase 2 setup","Hours":"3"', '"Hours":"5.6"');
+  for (const s of ['Bug #42', 'Call 1:5']) await refuses(`Hours to bill: ${s}`, () => call('invoice-hours', { list: s, rate: 1, up: '0', tax: 0 }));
+  await says('A duration that rounds up', 'duration-calculator', { list: '3599.6s', rate: NaN }, '"As h:mm:ss":"1:00:00"');
+  await is('ISO week at noon', U.isoWeek(new Date('2027-01-07T12:00:00Z')).join(), '2027,1'); await is('The last ISO week', U.isoWeek(new Date('2027-12-31T23:59:59Z')).join(), '2027,52'); await is('A year with 53 weeks', U.isoWeek(new Date('2026-12-31T00:00:00Z')).join(), '2026,53');
+  await says('Dates the wrong way round', 'date-difference', { a: '2025-01-10', b: '2025-01-01', inc: true }, '"Days":"10"', '"In full":"10 days"');
+  await is('Dice with spaces', U.dice('2 d 6 + 1', () => 3).total, 7); for (const s of ['1d20 5', '2d6 1d8', '2d61d8']) await refuses(`Dice ${s}`, async () => U.dice(s));
+  await says('A cheque below zero', 'amount-in-words', { n: '-50.25', c: 'USD' }, '"Cheque style":"Minus fifty and 25/100 dollars"');
+  await refuses('A ratio below zero', () => call('ratio-calculator', { a: '-1', b: '1', n: NaN })); await says('A negative root of 0', 'exponent-calculator', { a: 0, b: -2 }, '"Root: 0^(1/-2)":"Infinity"');
+  await says('A time that clocks skip', 'timezone-converter', { t: '2025-03-09T02:30:00', from: 'America/New_York', to: 'UTC' }, 'Clocks skip this time');
+  await is('Every second week day', T.wait(0).then(async () => JSON.stringify(await call('cron-helper', { e: '0 9 * * 1/2' })).includes('Sunday')), false);
+
+  await refuses('One letter longer than a post', () => call('thread-splitter', { t: `a${'\u0301'.repeat(280)} b`, site: '280x', max: 1000, num: 'end' }));
+  await says('Headings with odd names', 'markdown-toc', { text: '# API\n\n## Constructor\n\n## Constructor', from: 1, to: 3 }, '(#constructor)', '(#constructor-1)');
+  await is('Cleans HTML without its scripts', call('text-cleaner', { text: '<style>b{}</style><script>x()</script><p>Hello</p>\nyes\nyes', html: true, dedupe: true }).then(words), 'Hello\nyes');
+  const min = async (s, o = {}) => (await call('html-minifier', { text: s, ...o })).list[0].value, xml = async (s, o = {}) => (await call('xml-formatter', { text: s, tab: 2, ...o })).list?.[0].value ?? words(await call('xml-formatter', { text: s, tab: 2, ...o }));
+  await is('Small HTML keeps scripts', min('<!DOCTYPE html>\n<p>\n <!-- x -->\n <b>a</b> b</p><script>\nconst s = "<style></style>"; // no\nconst a = 1;\n</script>'), '<!DOCTYPE html><p><b>a</b> b</p><script>\nconst s = "<style></style>"; // no\nconst a = 1;\n</script>');
+  await is('Small HTML keeps values', min('<input  value="a   b"\n title="1\n2">'), '<input value="a   b" title="1\n2">');
+  await is('XML keeps spaces between words', xml('<p>Hello <b>world</b> and <i>friends</i>.</p>', { min: true }).then((s) => s.includes('<p>Hello <b>world</b> and <i>friends</i>.</p>')), true);
+  await is('XML keeps a lone space and line breaks in values', xml('<a b="x&#10;y"><sep> </sep><e>\n</e></a>', { min: true }).then((s) => s.includes('<a b="x&#10;y"><sep> </sep><e/></a>')), true);
+  await is('Unicode codes there and back', call('unicode-converter', { mode: 'dec', text: '\\u005c\\u0061\\u0062|\\u{5c}u0041|\\a |C:\\bin' }).then((r) => r.value), '\\ab|\\u0041|\n|C:\\bin');
+  const curl = (s) => { try { const r = D.parseCurl(s); return `${r.method} ${r.url} ${JSON.stringify(r.headers)} ${r.body}`; } catch (e) { return e instanceof L.UserError ? 'refused' : e.stack; } };
+  await is('cURL -L has no value', curl('curl -L -H \'A: b\' https://x.test/'), 'GET https://x.test/ {"A":"b"} '); await is('cURL -G alone', curl('curl -G https://x.test/'), 'GET https://x.test/ {} ');
+  await is('cURL lines', curl('curl https://x.test/ \\\n  -d \'a\\\nb\' ^\r\n  -d "c\\\nd"'), 'POST https://x.test/ {"Content-Type":"application/x-www-form-urlencoded"} a\\\nb&cd'); await is('cURL with a command as its method', curl('curl -X "GET;CALC" https://x.test/'), 'refused');
+  await says('Names that every object has', 'query-string-parser', { text: '?toString=1&constructor=2&__proto__=3' }, JSON.stringify(JSON.parse('{"toString":"1","constructor":"2","__proto__":"3"}'), null, 2));
+  for (const [id, v] of [['jwt-decoder', { text: 'bnVsbA.bnVsbA.', key: '' }], ['jwt-generator', { body: '{}', key: '', alg: 'HS256', exp: 0 }], ['subnet-calculator', { c: '192.168.1.1/' }], ['subnet-calculator', { c: '10.0.0.0/8/9' }], ['ipv6-calculator', { c: '2001:db8::/' }], ['number-base-converter', { n: '-', from: 10, to: 36 }]]) await refuses(`${id} ${Object.values(v)[0]}`, () => call(id, v));
+  await says('A token that ended in 1970', 'jwt-decoder', { text: 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjB9.x', key: '' }, 'expired'); await says('A token without an algorithm', 'jwt-inspect', { text: 'e30.e30.', key: '' }, 'It is not signed');
+  await says('A negative hex number', 'number-base-converter', { n: '-0xff', from: 16, to: 36 }, '"Decimal":"-255"');
+
   /* ---------- the "Example" badge ---------- */
   {
     const { mountForm } = await import('/form.js'), F = await import('/registry.js'), badge = async (how) => { const root = L.h('div'); document.body.append(root); mountForm({ id: 'x', fields: { how: F.pick('How', [['a', 'A'], ['b', 'B']], how), t: F.text('Text', 'words', { when: (v) => v.how === 'b' }) }, run: () => 'done' }, root); await T.wait(400); try { return !root.querySelector('.tag').hidden; } finally { root.remove(); } };

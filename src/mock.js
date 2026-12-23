@@ -13,6 +13,7 @@ const two = (n) => String(n).padStart(2, '0');
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
 export const TYPES = {
+  __proto__: null,
   id: (i) => i + 1, uuid: () => crypto.randomUUID(), firstName: () => pick(FIRST), lastName: () => pick(LAST), name: () => `${pick(FIRST)} ${pick(LAST)}`,
   email: () => `${pick(FIRST)}.${pick(LAST)}${int(1, 99)}@example.com`.toLowerCase(), username: () => `${pick(WORDS)}_${pick(FIRST).toLowerCase()}${int(1, 99)}`, phone: () => `+1 555 01${two(int(0, 99))} ${int(1000, 9999)}`,
   company: () => `${cap(pick(WORDS))} ${pick(COMPANY)}`, city: () => pick(CITY), country: () => pick(COUNTRY), street: () => `${int(1, 220)} ${cap(pick(WORDS))} Street`, zip: () => String(int(10000, 99999)),

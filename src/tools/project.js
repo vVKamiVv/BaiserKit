@@ -102,7 +102,8 @@ T('log-compare', 'Log Compare', 'Two logs of the same run: which events are miss
 
 /* ---------- project check ---------- */
 const blank = (s) => s.replace(/[^\n]/g, ' ');
-const noFences = (t) => t.replace(/^([ \t>]*)(`{3,}|~{3,})[^\n]*\n[^]*?(?:^[ \t>]*\2[`~]*[ \t]*$|(?![^]))/gm, blank).replace(/<!--[^]*?-->/g, blank);
+const noComments = (t) => { let out = '', at = 0; for (;;) { const from = t.indexOf('<!--', at), to = from < 0 ? -1 : t.indexOf('-->', from + 4); if (to < 0) return out + t.slice(at); out += t.slice(at, from) + blank(t.slice(from, to + 3)); at = to + 3; } };
+const noFences = (t) => noComments(t.replace(/^([ \t>]*)(`{3,}|~{3,})[^\n]*\n[^]*?(?:^[ \t>]*\2[`~]*[ \t]*$|(?![^]))/gm, blank));
 const noCode = (t) => t.replace(/(`+)[^\n]*?\1/g, blank);
 // The names that GitHub gives to headings, so that #links to them can be checked.
 const gitSlug = (s) => s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^>]+>/g, '').replace(/(^|\W)_([^_]+)_(?=\W|$)/g, '$1$2').trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '').replace(/ /g, '-').replace(/\ufe0f/g, '');
@@ -115,14 +116,24 @@ function anchors(t) {
 const linksOf = (t) => [/\]\(\s*(?:<([^>\n]*)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+["'(][^\n]*?)?\s*\)/g, /^ {0,3}\[(?!\^)[^\]\n]+\]:\s*<?([^\s>]+)>?/gm, /\b(?:href|src|srcset)="([^"\s]+)[^"\n]*"/g].flatMap((re) => [...noCode(noFences(t)).matchAll(re)].map((m) => ({ at: m.index, link: m[1] ?? m[2] })));
 const NOBODY = /^(?:public|default|all|users?|user-?name|your?[-_ ]?(?:user)?[-_ ]?(?:name)?|name|me|runner(?:admin)?|vscode|node|app|root|ubuntu|linuxbrew|shared|some(?:one|body)|test(?:er)?|john|jane|alice|bob|foo|[a-z]|x+|\.+)$/i;
 const HOME = /(?:\b[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}|\/(?:home|Users)\/)([^\\/\s"'`<>|:*?$%{}()[\],;\0-\x1f]+)/g, DRIVE = /(?<![A-Za-z0-9])[ABD-Z]:(?:\\{1,2}|\/)[^\\/\s"'`<>|*?:][^\s"'`<>|*?:]*/g, PDB = /[A-Za-z]:\\[^\0-\x1f"<>|*?]{1,250}\.pdb/gi;
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, NO_EMAIL = /[@.]example\.|\.example$|no-?reply|^git@|\.(?:png|jpe?g|webp|svg|gif|avif|ico|tgz|zip|js|css)$/i;
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, NO_EMAIL = /[@.]example\.|\.example$|no-?reply|^git@|\.(?:png|jpe?g|webp|svg|gif|avif|ico|tgz|zip|js|css)$/i;
+// Does a pattern with stars fit? It only ever goes back to the last star. A regular expression tries all of them, which can take hours.
+export function fits(pattern, s, star, same) {
+  let i = 0, k = 0, back = -1, from = 0;
+  while (k < s.length) { if (i < pattern.length && pattern[i] === star) { back = ++i; from = k; } else if (i < pattern.length && same(pattern[i], s[k])) { i++; k++; } else if (back < 0) return false; else { i = back; k = ++from; } }
+  while (pattern[i] === star) i++;
+  return i === pattern.length;
+}
+const letter = (p, c) => { if (p === '?' || p === c) return true; const not = p[1] === '!', l = p.slice(not ? 2 : 1, -1).match(/[^]-[^]|[^]/g); return !!l && l.some((x) => (x.length > 1 ? x[0] <= c && c <= x[2] : x === c)) !== not; };
+const onePart = (p, name) => fits(p, name, '*', letter);
 // Tells for a path if Git leaves it out. files: [folder with its last slash, text] of every .gitignore, the outer ones first.
-function ignorer(files) {
-  const glob = (p) => p.split(/(\*\*\/|\/\*\*$|\*+|\?)/).map((x) => ({ '**/': '(?:.*/)?', '/**': '/.+', '?': '[^/]' })[x] ?? (/^\*+$/.test(x) ? '[^/]*' : reEscape(x))).join('');
-  const rules = files.flatMap(([dir, t]) => t.split(/\r?\n/).map((l) => l.replace(/\s+$/, '')).filter((l) => l && !l.startsWith('#')).map((l) => { const not = l.startsWith('!'), p = l.replace(/^[!\\]/, ''), s = p.replace(/^\/|\/$/g, ''); return { dir, not, folder: p.endsWith('/'), re: new RegExp(`^${/^\/|\/./.test(p) ? '' : '(?:.*/)?'}${glob(s)}$`) }; }));
+export function ignorer(files) {
+  // Each part of a path as its letters, * and groups such as [Bb]. "**" stands for any number of folders.
+  const glob = (p) => p.split('/').flatMap((x, i, l) => (x !== '**' ? [x.match(/\[[^\]]+\]|[^]/g) ?? []] : i === l.length - 1 ? ['**', ['*']] : ['**'])), like = (g, path) => fits(g, path.split('/'), '**', onePart);
+  const rules = files.flatMap(([dir, t]) => t.split(/\r?\n/).map((l) => l.replace(/\s+$/, '')).filter((l) => l && !l.startsWith('#')).map((l) => { const not = l.startsWith('!'), p = l.replace(/^[!\\]/, ''), s = p.replace(/^\/|\/$/g, ''); return { dir, not, folder: p.endsWith('/'), glob: glob(/^\/|\/./.test(p) ? s : `**/${s}`) }; }));
   const known = new Map(), out = (path, folder) => {
     const k = folder ? `${path}/` : path; if (known.has(k)) return known.get(k);
-    const up = path.lastIndexOf('/'), yes = (up > 0 && out(path.slice(0, up), true)) || !(rules.findLast((r) => k.startsWith(r.dir) && k !== r.dir && (folder || !r.folder) && r.re.test(path.slice(r.dir.length)))?.not ?? true);
+    const up = path.lastIndexOf('/'), yes = (up > 0 && out(path.slice(0, up), true)) || !(rules.findLast((r) => k.startsWith(r.dir) && k !== r.dir && (folder || !r.folder) && like(r.glob, path.slice(r.dir.length)))?.not ?? true);
     known.set(k, yes); return yes;
   };
   return (path) => out(path, false);
@@ -231,34 +242,40 @@ const EXTRA = [
 ];
 async function windows(b, f) {
   const d = new DataView(b.buffer), pe = d.getUint32(0x3c, true); if (pe + 24 > b.length || d.getUint32(pe, true) !== 0x4550) fail(`"${f.name}" is an old DOS program, or damaged.`);
-  const u16 = (o) => d.getUint16(o, true), u32 = (o) => d.getUint32(o, true), opt = pe + 24, wide = u16(opt) === 0x20b, dirs = opt + (wide ? 112 : 96), dir = (i) => (i < u32(dirs - 4) ? [u32(dirs + i * 8), u32(dirs + i * 8 + 4)] : [0, 0]);
+  // A place that is in no part of the file is NaN, and DataView would read that as the start of the file.
+  const real = (o) => (o >= 0 ? o : b.length), u16 = (o) => d.getUint16(real(o), true), u32 = (o) => d.getUint32(real(o), true), opt = pe + 24, wide = u16(opt) === 0x20b, dirs = opt + (wide ? 112 : 96), dir = (i) => (i < u32(dirs - 4) ? [u32(dirs + i * 8), u32(dirs + i * 8 + 4)] : [0, 0]);
   const parts_ = Array.from({ length: u16(pe + 6) }, (_, i) => { const o = opt + u16(pe + 20) + i * 40; return { va: u32(o + 12), len: Math.max(u32(o + 8), u32(o + 16)), raw: u32(o + 20) }; });
   const place = (rva) => { const s = parts_.find((x) => rva >= x.va && rva < x.va + x.len); return s ? rva - s.va + s.raw : NaN; }, str = (o) => { let e = o; while (b[e]) e++; return String.fromCharCode(...b.subarray(o, e)); };
-  const dlls = new Map(), names = (start, step, at, how) => { if (start) for (let o = place(start); o + step <= b.length && u32(o + at); o += step) { const n = str(place(u32(o + at))); dlls.set(n.toLowerCase(), [n, how]); } };
+  const dlls = new Map(), names = (start, step, at, how) => { if (start) for (let o = place(start); o + step <= b.length && u32(o + at); o += step) { const n = str(place(u32(o + at) - (step === 32 && !(u32(o) & 1) ? u32(opt + 28) : 0))); if (n) dlls.set(n.toLowerCase(), [n, how]); } }; // old delay-loading holds full addresses
   names(dir(13)[0], 32, 4, 'when first used'); names(dir(1)[0], 20, 12, 'at the start');
   const info = {}, res = place(dir(2)[0]), sub = (o, id) => { for (let i = 0, n = u16(o + 12) + u16(o + 14); i < n; i++) { const e = o + 16 + i * 8; if (id === undefined || u32(e) === id) return res + (u32(e + 4) & 0x7fffffff); } };
   const kind = dir(2)[0] ? sub(res, 16) : 0;
-  if (kind) {
+  let odd = false;
+  if (kind) try {
     const at = sub(sub(kind)), from = place(u32(at)), v = b.slice(from, from + u32(at + 4)), w = new DataView(v.buffer), four = (n) => (n + 3) & ~3, z = (o) => { let e = o; while (e + 1 < v.length && (v[e] || v[e + 1])) e += 2; return [decode(v.subarray(o, e), 'utf-16le') ?? '', e + 2]; };
-    const walk = (o, end) => { while (o + 6 < end) { const len = w.getUint16(o, true); if (!len) break; const vlen = w.getUint16(o + 2, true), [key, past] = z(o + 6), body = four(past); if (key === 'VS_VERSION_INFO') { if (vlen >= 52) { const n = (k) => `${w.getUint16(body + k + 2, true)}.${w.getUint16(body + k, true)}.${w.getUint16(body + k + 6, true)}.${w.getUint16(body + k + 4, true)}`; info['Version number'] = n(8); } walk(four(body + vlen), o + len); } else if (key === 'StringFileInfo' || /^[0-9a-f]{8}$/i.test(key)) walk(body, o + len); else if (vlen && key !== 'VarFileInfo') info[key] = z(body)[0].trim(); o = four(o + len); } };
+    const walk = (o, end) => { while (o + 6 < end) { const len = w.getUint16(o, true); if (!len) break; const vlen = w.getUint16(o + 2, true), [key, past] = z(o + 6), body = four(past); if (key === 'VS_VERSION_INFO') { if (vlen >= 52) { const n = (k) => `${w.getUint16(body + k + 2, true)}.${w.getUint16(body + k, true)}.${w.getUint16(body + k + 6, true)}.${w.getUint16(body + k + 4, true)}`; info['Version number'] = n(8); } walk(four(body + vlen), Math.min(end, o + len)); } else if (key === 'StringFileInfo' || /^[0-9a-f]{8}$/i.test(key)) walk(body, Math.min(end, o + len)); else if (vlen && key !== 'VarFileInfo') info[key] = z(body)[0].trim(); o = four(o + len); } };
     walk(0, v.length);
-  }
+  } catch { odd = true; }
   const [sigAt, sigLen] = dir(4), show = { ProductName: 'Name', FileDescription: 'Description', 'Version number': 'Version number', FileVersion: 'File version', ProductVersion: 'Product version', CompanyName: 'Company', LegalCopyright: 'Copyright' };
   const signed = sigLen > 8 ? await orUnread(() => signer(b.slice(sigAt + 8, sigAt + u32(sigAt)))) : { 'Signed by': 'nobody. Windows SmartScreen may warn people.' };
   return parts({
     Kind: `${u16(pe + 22) & 0x2000 ? 'Windows library' : u16(opt + 68) === 3 ? 'Windows command line program' : 'Windows program'}${dir(14)[0] ? ' (.NET)' : ''}`, 'Made for': { 0x14c: '32-bit (x86)', 0x8664: '64-bit (x64)', 0xaa64: '64-bit ARM', 0x1c4: '32-bit ARM' }[u16(pe + 4)] ?? `processor 0x${u16(pe + 4).toString(16)}`, Size: size(f.size),
-    ...(kind ? Object.fromEntries(Object.entries(show).filter(([k]) => info[k]).map(([k, n]) => [n, info[k]])) : { 'Version number': 'none in the file' }), ...signed, 'File SHA-256': await sha(b, 256),
+    ...(odd ? { 'Version details': 'damaged' } : {}), ...(kind ? Object.fromEntries(Object.entries(show).filter(([k]) => info[k]).map(([k, n]) => [n, info[k]])) : { 'Version number': 'none in the file' }), ...signed, 'File SHA-256': await sha(b, 256),
   }, dlls.size ? rows([...dlls.values()].map(([n, how]) => ({ 'Needed library': n, Loaded: how, Remark: EXTRA.find(([re]) => re.test(n))?.[1] ?? 'Not a usual part of Windows. It probably has to come with the program.' })).sort((x, y) => /^Part|^Comes/.test(x.Remark) - /^Part|^Comes/.test(y.Remark)), { wrap: true }) : 'It needs no libraries.', sigLen > 8 ? 'This shows who signed the file. If the signature is still valid is up to Windows: right-click the file, Properties, Digital Signatures.' : null);
 }
 // Android keeps its manifest as packed XML. Gives every element as [name, { attribute: value }].
+const UNREAD = 'The manifest in this APK could not be read.';
 function manifest(b) {
   const d = new DataView(b.buffer, b.byteOffset, b.length), u16 = (o) => d.getUint16(o, true), u32 = (o) => d.getUint32(o, true), IDS = { 0x01010003: 'name', 0x0101021b: 'versionCode', 0x0101021c: 'versionName', 0x0101020c: 'minSdkVersion', 0x01010270: 'targetSdkVersion', 0x0101000f: 'debuggable' }, out = []; let strings = [], ids = [];
-  if (b.length < 8 || u16(0) !== 3) fail('The manifest in this APK could not be read.');
+  // Many texts can share one place, so that a small file becomes a huge one.
+  let room = 2 ** 25; const bytes = (p, n) => ((room -= n) < 0 ? fail(UNREAD) : b.subarray(p, p + n));
+  if (b.length < 8 || u16(0) !== 3) fail(UNREAD);
   for (let o = u16(2); o + 8 <= b.length && u32(o + 4) >= 8; o += u32(o + 4)) {
     const type = u16(o), body = o + u16(o + 2);
     if (type === 1) {
       const eight = u32(o + 16) & 256, start = o + u32(o + 20);
-      strings = Array.from({ length: u32(o + 8) }, (_, i) => { let p = start + u32(body + i * 4); if (eight) { p += b[p] & 128 ? 2 : 1; let n = b[p++]; if (n & 128) n = ((n & 127) << 8) | b[p++]; return decode(b.subarray(p, p + n), 'utf-8') ?? '?'; } let n = u16(p); p += 2; if (n & 0x8000) { n = ((n & 0x7fff) << 16) | u16(p); p += 2; } return new TextDecoder('utf-16le').decode(b.subarray(p, p + n * 2)); });
+      if (body + u32(o + 8) * 4 > b.length) fail(UNREAD);
+      strings = Array.from({ length: u32(o + 8) }, (_, i) => { let p = start + u32(body + i * 4); if (eight) { p += b[p] & 128 ? 2 : 1; let n = b[p++]; if (n & 128) n = ((n & 127) << 8) | b[p++]; return decode(bytes(p, n), 'utf-8') ?? '?'; } let n = u16(p); p += 2; if (n & 0x8000) { n = ((n & 0x7fff) << 16) | u16(p); p += 2; } return new TextDecoder('utf-16le').decode(bytes(p, n * 2)); });
     } else if (type === 0x180) ids = Array.from({ length: (u32(o + 4) - u16(o + 2)) / 4 }, (_, i) => u32(body + i * 4));
     else if (type === 0x102) {
       const a = {}, from = body + u16(body + 8), step = u16(body + 10);
@@ -270,7 +287,7 @@ function manifest(b) {
 }
 const ANDROID = { 19: '4.4', 21: '5.0', 22: '5.1', 23: '6', 24: '7.0', 25: '7.1', 26: '8.0', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16' };
 async function android(b, f) {
-  const all = (await entries(f)).map((e) => e.name), got = await unpack(f, all.filter((n) => /^(AndroidManifest\.xml|META-INF\/[^/]+\.(RSA|DSA|EC))$/i.test(n))), x = got.find((e) => e.path === 'AndroidManifest.xml') ?? fail('There is no AndroidManifest.xml in this file.'), els = manifest(await bytesOf(x)), of = (n) => els.find(([k]) => k === n)?.[1] ?? {}, d = new DataView(b.buffer), api = (n) => (n ? `${n}${ANDROID[n] ? ` (Android ${ANDROID[n]})` : ''}` : '–');
+  const all = (await entries(f)).map((e) => e.name), got = await unpack(f, all.filter((n) => /^(AndroidManifest\.xml|META-INF\/[^/]+\.(RSA|DSA|EC))$/i.test(n))), x = got.find((e) => e.path === 'AndroidManifest.xml') ?? fail('There is no AndroidManifest.xml in this file.'), raw = await bytesOf(x), els = (() => { try { return manifest(raw); } catch { return fail(UNREAD); } })(), of = (n) => els.find(([k]) => k === n)?.[1] ?? {}, d = new DataView(b.buffer), api = (n) => (n ? `${n}${ANDROID[n] ? ` (Android ${ANDROID[n]})` : ''}` : '–');
   const ways = [], seen = new Map(); let end = b.length - 22; while (end > 0 && d.getUint32(end, true) !== 0x06054b50) end--;
   const v1 = got.find((e) => /\.(RSA|DSA|EC)$/i.test(e.name)); if (v1) { ways.push('v1'); const s = await orUnread(async () => signer(await bytesOf(v1))); seen.set(s['Certificate SHA-256'] ?? 'v1', s); }
   // Newer signatures stand in a block of their own, right before the list of files at the end.
@@ -286,7 +303,7 @@ async function android(b, f) {
   return parts({
     Kind: 'Android app', Package: m.package ?? '–', Version: m.versionName ?? '–', 'Version code': m.versionCode ?? '–', 'Runs from API': api(of('uses-sdk').minSdkVersion), 'Made for API': api(of('uses-sdk').targetSdkVersion), Processors: cpus.join(', ') || 'any', Size: size(f.size),
     ...(of('application').debuggable === true ? { 'Debug build': '✗ yes. Don\'t publish this one.' } : {}), 'Signature kinds': ways.join(', ') || 'not signed, so Android won\'t install it', ...[...seen.values()][0], 'File SHA-256': await sha(b, 256),
-  }, seen.size > 1 ? bad('✗ The signatures were made with different certificates.') : null, needs.length ? rows([...new Set(needs)].sort().map((n) => ({ Permission: n }))) : 'It asks for no permissions.');
+  }, seen.size > 1 ? bad('✗ The signatures were made with different certificates.') : null, ways.length ? 'This shows whose certificate is in the file. If the signature fits the content was not checked: "apksigner verify" does that.' : null, needs.length ? rows([...new Set(needs)].sort().map((n) => ({ Permission: n }))) : 'It asks for no permissions.');
 }
 T('program-inspector', 'Program Inspector', 'Version, signature and needed libraries of an EXE, DLL or APK', { f: one('Drop an EXE, DLL or APK', '.exe,.dll,.sys,.scr,.apk') }, async (v) => {
   const b = await bytesOf(v.f).catch(() => fail('This file is too big to read at once.')), k = await sniff(v.f);

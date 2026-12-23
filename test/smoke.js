@@ -1,5 +1,5 @@
 // npm test (all.js starts this in parts): opens every tool in the real app with sample files, and checks answers that must be exact.
-// To look at a few tools only: CAT=images,pdf or ID=pdf-merge. V=1 prints every result. PART is exact, exact-2, commands, or a share of the tools such as 2/4.
+// To look at a few tools only: CAT=images,pdf or ID=pdf-merge. V=1 prints every result. PART is exact, exact-2, exact-3, commands, or a share of the tools such as 2/4.
 // KIT=dist/BaiserKit-win32-x64/BaiserKit.exe tries the commands with the packaged app.
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
@@ -101,7 +101,7 @@ module.exports = async (win, open) => {
       if (process.env.V) console.log(`${id} [${Date.now() - t0} ms${r.files ? `, ${r.files} files` : ''}${r.skipped ? ', no sample' : ''}] ${r.text.slice(0, +process.env.LEN || 160).replace(/\n+/g, ' ⏎ ')}`);
     }
     const checks = [], every = process.env.EXACT || (!some && !part);
-    for (const x of ['exact', 'exact-2']) if (every || part === x) checks.push(...await run(readFileSync(path.join(__dirname, `${x}.js`), 'utf8')));
+    for (const x of ['exact', 'exact-2', 'exact-3']) if (every || part === x) checks.push(...await run(readFileSync(path.join(__dirname, `${x}.js`), 'utf8')));
     if (every || part === 'commands') checks.push(await handed(win, open), await quiet(win), ...await commands());
     if (checks.length) { checks.filter((c) => !c.ok).forEach((c) => report(c.name, c.got)); console.log(`${checks.length} exact checks`); }
     console.log(`${list.length} tools opened, ${bad.length} problems`);

@@ -3,7 +3,7 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const electron = require('electron');
 
-const one = ['CAT', 'ID', 'PART', 'KIT'].some((k) => process.env[k]), parts = one ? [process.env.PART] : ['exact', 'exact-2', 'commands', '1/6', '2/6', '3/6', '4/6', '5/6', '6/6'], t0 = Date.now();
+const one = ['CAT', 'ID', 'PART', 'KIT'].some((k) => process.env[k]), parts = one ? [process.env.PART] : ['exact', 'exact-2', 'exact-3', 'commands', '1/6', '2/6', '3/6', '4/6', '5/6', '6/6'], t0 = Date.now();
 Promise.all(parts.map((PART) => new Promise((ok) => {
   let out = '';
   const p = spawn(electron, [path.join(__dirname, '..'), '--smoke'], { env: PART ? { ...process.env, PART } : process.env });

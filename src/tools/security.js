@@ -39,6 +39,13 @@ export async function totp(secret, { at = Date.now(), step = 30, digits = 6, has
   const m = new Uint8Array(await crypto.subtle.sign('HMAC', key, c.buffer)), o = m[m.length - 1] & 15;
   return String((((m[o] & 127) << 24) | (m[o + 1] << 16) | (m[o + 2] << 8) | m[o + 3]) % 10 ** digits).padStart(digits, '0');
 }
+export function readOtp(link) {
+  let u, name; try { u = new URL(link); name = decodeURIComponent(u.pathname.replace(/^\/+(totp\/)?/, '')); } catch { fail('This otpauth link is not complete.'); }
+  if (/^hotp$/i.test(u.host)) fail('This link is for codes that count up with each use (HOTP). This tool makes codes that change with the time.');
+  const g = (k) => u.searchParams.get(k), digits = +(g('digits') || 6), step = +(g('period') || 30), hash = (g('algorithm') || 'SHA1').toUpperCase().replace(/^SHA(?=\d)/, 'SHA-');
+  if (![6, 7, 8].includes(digits) || !(Number.isInteger(step) && step > 0) || !['SHA-1', 'SHA-256', 'SHA-512'].includes(hash)) fail(`This link asks for ${digits} digits, ${step} seconds and ${hash}, which this tool can't do.`);
+  return { digits, step, hash, name, secret: g('secret') ?? '' };
+}
 screen('totp-generator', 'TOTP Generator', 'Six-digit login codes from a secret key, like an authenticator app', (root) => {
   const key = h('input', { type: 'text', spellcheck: false, autocomplete: 'off', placeholder: 'JBSWY3DPEHPK3PXP or otpauth://…', 'aria-label': 'Secret key or otpauth link' }), who = h('input', { type: 'text', value: 'My account', 'aria-label': 'Name' });
   const dig = h('select', { 'aria-label': 'Digits' }, [6, 7, 8].map((n) => h('option', { value: n }, `${n} digits`))), step = h('select', { 'aria-label': 'Period' }, [30, 60].map((n) => h('option', { value: n }, `${n} seconds`))), algo = h('select', { 'aria-label': 'Hash' }, ['SHA-1', 'SHA-256', 'SHA-512'].map((n) => h('option', { value: n }, n)));
@@ -47,9 +54,9 @@ screen('totp-generator', 'TOTP Generator', 'Six-digit login codes from a secret 
   const read = () => {
     const s = key.value.trim();
     if (!/^otpauth:/i.test(s)) return unbase32(s);
-    const u = new URL(s), g = (k) => u.searchParams.get(k);
-    dig.value = g('digits') || 6; step.value = g('period') || 30; algo.value = (g('algorithm') || 'SHA1').replace(/^SHA(\d)/i, 'SHA-$1').toUpperCase();
-    who.value = decodeURIComponent(u.pathname.replace(/^\/+(totp\/)?/, '')); key.value = g('secret') ?? '';
+    const l = readOtp(s);
+    if (![...step.options].some((o) => +o.value === l.step)) step.append(h('option', { value: l.step }, `${l.step} seconds`));
+    dig.value = l.digits; step.value = l.step; algo.value = l.hash; who.value = l.name; key.value = l.secret;
     return unbase32(key.value);
   };
   const tickNow = async () => {
@@ -125,16 +132,21 @@ const two = (v) => { if (v.pw !== v.pw2) fail('The two passwords are not the sam
 S('encrypt-text', 'Encrypt Text', 'Lock a message with a password (AES-256)', { t: area('Text', 'Meet at 7, usual place.'), pw: PW, pw2: pass('Password again') }, async (v) => { if (!v.pw) return note('Type a password to encrypt the text.'); two(v); return parts(code(b64(await seal(utf8(v.t), v.pw)).match(/.{1,76}/g).join('\n'), 'message.txt'), LOST); }, 'aes lock secret');
 S('decrypt-text', 'Decrypt Text', 'Open a message made with Encrypt Text', { t: area('Encrypted text', ''), pw: PW }, async (v) => { if (!v.t || !v.pw) return note('Paste the encrypted text and type its password.'); return code(deutf8(await unseal(unb64(v.t), v.pw)), 'message.txt'); }, 'aes unlock secret');
 S('encrypt-file', 'Encrypt File', 'Lock any file with a password (AES-256)', { f: many('Drop files to lock', '*'), pw: PW, pw2: pass('Password again') }, async (v, ctx) => { two(v); const out = []; for (const [i, f] of v.f.entries()) { ctx.progress(i / v.f.length, `Locking ${f.name}`); const name = utf8(JSON.stringify({ name: f.name, type: f.type })); out.push(file(await seal(cat(u32(name.length), name, await bytesOf(f)), v.pw), `${f.name}.locked`)); await tick(); } return parts(out, LOST); }, 'aes lock protect', { go: 'Encrypt' });
-S('decrypt-file', 'Decrypt File', 'Open files made with Encrypt File', { f: many('Drop .locked files', '*'), pw: PW }, async (v, ctx) => { const out = []; for (const [i, f] of v.f.entries()) { ctx.progress(i / v.f.length, `Opening ${f.name}`); const b = await unseal(await bytesOf(f), v.pw), n = new DataView(b.buffer, b.byteOffset).getUint32(0); if (n > b.length - 4) fail('This is encrypted text, not a file. Use Decrypt Text.'); const m = JSON.parse(deutf8(b.subarray(4, 4 + n))); out.push(file(b.slice(4 + n), m.name.replace(/[\\/:*?"<>|]/g, '_'), m.type)); await tick(); } return out; }, 'aes unlock', { go: 'Decrypt', accept: '.locked' });
+S('decrypt-file', 'Decrypt File', 'Open files made with Encrypt File', { f: many('Drop .locked files', '*'), pw: PW }, async (v, ctx) => { const out = []; for (const [i, f] of v.f.entries()) { ctx.progress(i / v.f.length, `Opening ${f.name}`); const b = await unseal(await bytesOf(f), v.pw), n = b.length < 4 ? NaN : new DataView(b.buffer, b.byteOffset).getUint32(0); let m = null; if (n <= b.length - 4) try { m = JSON.parse(deutf8(b.subarray(4, 4 + n))); } catch { /* text that looks like a length */ } if (typeof m?.name !== 'string') fail('This is encrypted text, not a file. Use Decrypt Text.'); out.push(file(b.slice(4 + n), m.name.replace(/[\\/:*?"<>|]/g, '_'), m.type)); await tick(); } return out; }, 'aes unlock', { go: 'Decrypt', accept: '.locked' });
 
 /* ---------- finding and removing private things ---------- */
 const luhn = (s) => { const d = s.replace(/\D/g, ''); let t = 0; [...d].reverse().forEach((c, i) => { let n = +c; if (i % 2) { n *= 2; if (n > 9) n -= 9; } t += n; }); return d.length >= 13 && d.length <= 19 && t % 10 === 0; };
-const FIND = { mail: ['E-mail', /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g], url: ['Link', /\b(?:https?:\/\/|www\.)[^\s<>"']+/g], card: ['Card number', /\b(?:\d[ -]?){12,18}\d\b/g, luhn], iban: ['IBAN', /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/g], ip: ['IP address', /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b/gi], phone: ['Phone number', /(?<![\w.-])\+?(?:\(\d{1,4}\)|\d{1,4})(?:[ .-]?(?:\(\d{2,4}\)|\d{2,4})){2,5}(?![\w-])/g, (s) => { const n = s.replace(/\D/g, '').length; return n >= 7 && n <= 15 && !/^\d{4}-\d\d-\d\d$/.test(s); }], date: ['Date', /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4})\b/g], key: ['Key or token', /\b(?:sk|pk|ghp|gho|xox[bp]|AKIA|eyJ)[\w.-]{16,}\b/g] };
+const isIp = (s) => { if (/^(?:\d+\.){3}\d+$/.test(s) || /^(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}$/i.test(s)) return true; try { return s.includes(':') && /[0-9a-f]/i.test(s) && !!new URL(`http://[${s.replace(/(?<!:):$/, '')}]`); } catch { return false; } };
+const isPhone = (s) => { const n = s.replace(/\D/g, '').length; return n >= 7 && n <= 15 && !/^(?:\d{4}-\d\d-\d\d|\d{1,2}[/.]\d{1,2}[/.](?:\d\d){1,2})$/.test(s); };
+const FIND = { mail: ['E-mail', /(?<![\p{L}\p{M}\p{N}_.+-])[\p{L}\p{M}\p{N}_.+-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+/gu], url: ['Link', /\b(?:https?:\/\/|www\.)[^\s<>"']+/g], card: ['Card number', /\b(?:\d[ -]?){12,18}\d\b/g, luhn], iban: ['IBAN', /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/g], ip: ['IP address', /\b(?:\d{1,3}\.){3}\d{1,3}\b|(?<![\w:])[0-9a-f:]{2,}:(?:\d{1,3}\.){3}\d{1,3}\b|(?<![\w:])[0-9a-f:]{3,}(?![\w:])/gi, isIp], phone: ['Phone number', /(?<![\w.-])\+?(?:\(\d{1,4}\)|\d{1,4})(?:[ ./-]?(?:\(\d{2,4}\)|\d{2,4})){2,5}(?![\w-])/g, isPhone], date: ['Date', /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4})\b/g], key: ['Key or token', /\b(?:sk|pk|github_pat|gh[opsur]|glpat|xox[bp]|AKIA|eyJ)[\w.-]{16,}\b/g] };
 export function redact(t, on, words = [], style = 'label') {
   const count = {}; const put = (name) => (m) => { count[name] = (count[name] ?? 0) + 1; return style === 'label' ? `[${name}]` : style === 'bar' ? '█'.repeat(m.length) : '*'.repeat(m.length); };
-  for (const w of [...words].sort((a, b) => b.length - a.length)) t = t.replace(new RegExp(reEscape(w), 'gi'), put('Private'));
-  for (const k of ['key', 'mail', 'url', 'card', 'iban', 'ip', 'date', 'phone']) if (on[k]) { const [name, re, ok] = FIND[k], f = put(name); t = t.replace(re, (m) => (!ok || ok(m) ? f(m) : m)); }
-  return { text: t, count };
+  // Text and hidden pieces take turns, so nothing is searched twice. Your words come last: they could be part of an address.
+  let l = [t.normalize('NFC')];
+  const hide = (name, re, ok) => { l = l.flatMap((s, i) => { if (i % 2) return [s]; const pieces = []; let at = 0; for (const m of s.matchAll(re)) if (!ok || ok(m[0])) { pieces.push(s.slice(at, m.index), put(name)(m[0])); at = m.index + m[0].length; } return [...pieces, s.slice(at)]; }); };
+  for (const k of ['key', 'mail', 'url', 'card', 'iban', 'ip', 'date', 'phone']) if (on[k]) hide(...FIND[k]);
+  for (const w of [...words].sort((a, b) => b.length - a.length)) hide('Private', new RegExp(reEscape(w.normalize('NFC')), 'gi'));
+  return { text: l.join(''), count };
 }
 S('text-redactor', 'Text Redactor', 'Black out e-mails, numbers and names before you share text', { t: area('Text', 'Ada Berg (ada@example.com, +1 555 010 9988) paid with 4242 4242 4242 4242 from 192.0.2.14 on 2025-03-14.', { rows: 10 }), words: area('Also hide these words, one per line', '', { rows: 3 }), style: pick('Replace with', [['label', 'A label, such as [E-mail]'], ['bar', '████'], ['star', '****']]), ...Object.fromEntries(Object.entries(FIND).map(([k, [n]]) => [k, check(n, k !== 'date')])) }, (v) => { const r = redact(v.t, v, v.words.split('\n').map((x) => x.trim()).filter(Boolean), v.style); return parts(code(r.text, 'redacted.txt'), Object.keys(r.count).length ? rows(Object.entries(r.count).map(([a, n]) => ({ Hidden: a, Times: n }))) : null, 'Read it through once more. Names and addresses are only hidden if you list them.'); }, 'anonymise privacy censor');
 export const metaView = async (f) => { const m = await readMeta(f); if (!m.list.length) return note('This picture has no hidden details.'); return parts(m.gps ? h('div', { class: 'note warn' }, h('strong', {}, 'This photo shows where it was taken: '), `${m.gps.latitude.toFixed(6)}, ${m.gps.longitude.toFixed(6)}`) : note('No place is stored in this photo.'), rows(m.list, { wrap: true })); };
@@ -148,13 +160,13 @@ S('exif-remover', 'EXIF Remover', 'Take place, camera and date out of photos', {
 S('jwt-inspect', 'JWT Inspector', 'Read a login token and check it for common mistakes', jwtFields, async (v) => {
   const view = await jwtRead(v), p = v.text.trim().replace(/^Bearer\s+/i, '').split('.').slice(0, 2).map((x) => JSON.parse(deutf8(unb64(x)))), [head, body] = p, now = Date.now() / 1000, out = [];
   const say = (level, what) => out.push({ Level: level, Finding: what });
-  if (/^none$/i.test(head.alg)) say('High', 'It is not signed (alg is none), so anyone can change it.');
+  if (/^none$/i.test(head.alg ?? 'none')) say('High', 'It is not signed (alg is none or missing), so anyone can change it.');
   if (head.jku || head.x5u) say('High', 'It names an outside address for its key. A server must not trust that blindly.');
   if (!body.exp) say('Medium', 'It never expires.'); else if (body.exp < now) say('Info', 'It has expired.'); else if (body.exp - (body.iat ?? now) > 86400 * 30) say('Medium', `It is valid for ${num((body.exp - (body.iat ?? now)) / 86400, 0)} days, which is long.`);
   if (body.nbf > now) say('Info', 'It is not valid yet.');
   if (!body.aud) say('Low', 'It does not say who it is for (aud).');
   if (!body.iss) say('Low', 'It does not say who made it (iss).');
   const priv = Object.keys(body).filter((k) => /pass|secret|card|ssn|token|address|phone/i.test(k)); if (priv.length) say('Medium', `It holds data that may be private: ${priv.join(', ')}. Anyone can read a token.`);
-  if (/^HS/.test(head.alg)) say('Info', `${head.alg} uses one shared secret. It needs at least ${+head.alg.slice(2) / 8} random bytes.`);
+  if (/^HS\d+$/.test(head.alg)) say('Info', `${head.alg} uses one shared secret. It needs at least ${+head.alg.slice(2) / 8} random bytes.`);
   return parts(rows(out.length ? out : [{ Level: 'OK', Finding: 'No common mistakes found.' }], { wrap: true }), view);
 }, 'token json web');

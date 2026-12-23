@@ -80,8 +80,11 @@ T('json-escape', 'JSON Escape', 'Any text, safe to put inside a JSON string', { 
 T('json-unescape', 'JSON Unescape', 'An escaped JSON string back to plain text', { t: area('Escaped text', 'She said \\"hi\\"\\nand left.') }, (v) => { let s = v.t.trim(); if (!/^"[\s\S]*"$/.test(s)) s = `"${s}"`; const r = parseJson(s.replace(/\r?\n/g, '\\n')); return code(typeof r === 'string' ? r : JSON.stringify(r)); });
 T('json-path', 'JSON Path', 'Pull values out of JSON with a path', { json: json('{"store": {"books": [\n  {"title": "Tea", "price": 8},\n  {"title": "Ink", "price": 23}\n], "open": true}}'), p: text('Path', '$.store.books[?(@.price < 10)].title', { hint: 'Such as $.a.b, $..name, [0], [-1], [1:3], [*] or [?(@.price < 10)]' }) }, (v) => { const r = jsonPath(parseJson(v.json), v.p); return r.length ? parts(count(r.length, 'match').replace('matchs', 'matches'), rows(r.map((x) => ({ Path: x.path, Value: JSON.stringify(x.value) }))), code(JSON.stringify(r.map((x) => x.value), null, 2), 'matches.json')) : note('Nothing matches this path.'); }, 'query');
 export async function yamlToJson(s) {
-  const Y = await import('js-yaml');
-  try { return Y.load(s); } catch (e) { return fail(`Line ${(e.mark?.line ?? 0) + 1}: ${e.reason ?? e.message}`); }
+  const Y = await import('js-yaml'); let d;
+  try { d = Y.load(s); } catch (e) { return fail(`Line ${(e.mark?.line ?? 0) + 1}: ${e.reason ?? e.message}`); }
+  // "*name" repeats a part, so a few lines can stand for billions of values, or for one that holds itself.
+  const todo = [d]; for (let n = 0; todo.length; n++) { const x = todo.pop(); if (n > 2_000_000) fail('With all its repeated parts (*name), this YAML has more than 2 million values.'); if (x && typeof x === 'object') for (const y of Object.values(x)) todo.push(y); }
+  return d;
 }
 export const jsonToYaml = async (d) => (await import('js-yaml')).dump(d, { lineWidth: 120, noRefs: true });
 T('yaml-json', 'YAML ⇄ JSON', 'Convert in both directions', { t: area('YAML or JSON', 'name: demo\nports:\n  - 80\n  - 443\ntls: true', { accept: '.yaml,.yml,.json,.txt', rows: 13 }), to: pick('To', [['auto', 'The other one'], ['json', 'JSON'], ['yaml', 'YAML']]) }, async (v) => { const isJson = /^\s*[{[]/.test(v.t) && !jsonError(v.t); const d = isJson ? JSON.parse(v.t) : await yamlToJson(v.t); return v.to === 'yaml' || (v.to === 'auto' && isJson) ? codeView(await jsonToYaml(d), 'yaml', 'data.yaml') : out(d); }, 'yml convert');

@@ -17,7 +17,7 @@ const bgr = (x) => `#${(x.match(/[\da-f]+/i)?.[0] ?? '').padStart(6, '0').slice(
 function fromCodes(raw) {
   let text = '', at = 0, drawing = false, font = false; const open = [];
   const close = (tag) => { const i = open.lastIndexOf(tag); if (i < 0) return; const above = open.splice(i); text += above.reverse().map((x) => `</${x}>`).join(''); for (const x of above.reverse().slice(1)) { open.push(x); text += `<${x}>`; } };
-  for (const [i, piece] of raw.split(/\{([^{}]*\\[^{}]*)\}/).entries()) {
+  for (const [i, piece] of raw.split(/\{([^{}\\]*\\[^{}]*)\}/).entries()) {
     if (i % 2 === 0) { if (!drawing) text += piece; continue; }
     for (const [, key, val] of piece.replace(/\\t\([^]*?\)(?=\\|$)/g, '').matchAll(/\\(an|1?c(?=&|$|\\)|[aibup](?=-?\d|\\|$)|r)([^\\]*)/g)) {
       if (key === 'an') at = +val || at;
@@ -47,8 +47,9 @@ const readVtt = (text) => text.split(/\n(?:[ \t]*\n)+/).map((block) => {
   const lines = block.replace(/^\n+/, '').split('\n'), i = lines.findIndex((l) => ARROW.test(l));
   if (i < 0 || /^(?:NOTE|STYLE|REGION)\b/.test(lines[0])) return block;
   const m = lines[i].match(ARROW), raw = lines.slice(i + 1).join('\n');
-  return { from: seconds(...m.slice(1, 5)), to: seconds(...m.slice(5, 9)), tail: m[9], id: lines.slice(0, i).join('\n'), raw, at: spot(m[9]), text: plainEntities(raw.replace(/<(?!\/?[biu]\b)[^>]*>/g, '').replace(/<(\/?[biu])[^>]*>/g, '<$1>')) };
+  return { from: seconds(...m.slice(1, 5)), to: seconds(...m.slice(5, 9)), tail: m[9], id: lines.slice(0, i).join('\n'), raw, at: spot(m[9]), text: plainEntities(raw.trimEnd().replace(/<(?!\/?[biu]\b)[^<>]*>/g, '').replace(/<(\/?[biu])[^<>]*>/g, '<$1>')) };
 });
+const OPEN = '\ue000'; // a "{" that is text, while the codes are read
 function readAss(text) {
   let section = '', order = [], looks = new Map(), styleOrder = [];
   return text.split('\n').map((line) => {
@@ -65,8 +66,8 @@ function readAss(text) {
     if (!/^(?:Dialogue|Comment)$/.test(m[1])) return line;
     const cut = m[2].split(','), n = order.length || 10, fields = [...cut.slice(0, n - 1), cut.slice(n - 1).join(',')], col = (k, d) => { const i = order.indexOf(k); return i < 0 ? d : i; }, a = col('start', 1), z = col('end', 2);
     const t = [a, z].map((i) => fields[i]?.match(new RegExp(TIME))); if (!t[0] || !t[1]) return line;
-    const c = fromCodes((fields.at(-1) ?? '').replace(/\{[^{}\\]*\}/g, '').replace(/\\N/g, '\n').replace(/\\n/g, ' ').replace(/\\h/g, '\u00a0'));
-    return { from: seconds(...t[0].slice(1)), to: seconds(...t[1].slice(1)), kind: m[1], fields, a, z, text: c.text, at: c.at || looks.get(fields[col('style', 3)]?.trim().replace(/^\*/, '')) || 2 };
+    const c = fromCodes((fields.at(-1) ?? '').replace(/\\\{(?!\\)(?:\{\})?/g, OPEN).replace(/\{[^{}\\]*\}/g, '').replace(/\\N/g, '\n').replace(/\\n/g, ' ').replace(/\\h/g, '\u00a0'));
+    return { from: seconds(...t[0].slice(1)), to: seconds(...t[1].slice(1)), kind: m[1], fields, a, z, text: c.text.replaceAll(OPEN, '{').replace(/\\\}/g, '}'), at: c.at || looks.get(fields[col('style', 3)]?.trim().replace(/^\*/, '')) || 2 };
   });
 }
 // Gives { kind, parts }: the cues in the order of the file, with everything between them as it stood there.
@@ -80,7 +81,8 @@ export const cuesOf = (subs) => subs.parts.filter((x) => x.text !== undefined &&
 
 /* ---------- writing ---------- */
 const TAG = /<(\/?)(b|i|u|font)\b([^<>]*)>/gi;
-const toAss = (s) => s.replace(/[{}]/g, '\\$&').replace(TAG, (_, end, tag, rest) => (tag.toLowerCase() === 'font' ? (end ? '{\\c}' : ((c) => (c ? `{\\c&H${c.replace(/(..)(..)(..)/, '$3$2$1').toUpperCase()}&}` : ''))(rest.match(/#([\da-f]{6})\b/i)?.[1])) : `{\\${tag.toLowerCase()}${end ? 0 : 1}}`)).replace(/\n/g, '\\N');
+// Only some players know "\{". For the others, "{}" after it ends the code that the bracket would start. FFmpeg writes it the same way.
+const toAss = (s) => s.replace(/\{/g, '\\{{}').replace(TAG, (_, end, tag, rest) => (tag.toLowerCase() === 'font' ? (end ? '{\\c}' : ((c) => (c ? `{\\c&H${c.replace(/(..)(..)(..)/, '$3$2$1').toUpperCase()}&}` : ''))(rest.match(/#([\da-f]{6})\b/i)?.[1])) : `{\\${tag.toLowerCase()}${end ? 0 : 1}}`)).replace(/\n/g, '\\N');
 const toVtt = (s) => s.split(TAG).map((x, i, l) => (i % 4 === 0 ? x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : i % 4 === 2 && !/font/i.test(x) ? `<${l[i - 1]}${x.toLowerCase()}>` : '')).join('');
 const whole = (s) => s.replace(/\n[ \t]*(?=\n)/g, ''); // an empty line would end the subtitle
 const place = (at) => [at > 6 ? 'line:5%' : at > 3 ? 'line:50%' : '', at % 3 === 1 ? 'align:start' : at % 3 === 0 ? 'align:end' : ''].filter(Boolean).map((x) => ` ${x}`).join('');

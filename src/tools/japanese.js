@@ -9,7 +9,7 @@ const clip = (s, n = 60) => (s.length > n ? `${s.slice(0, n)} …` : s);
 
 /* ---------- repair ---------- */
 // Garbled text was stored in one encoding and read as if it were in another. Going back the same way repairs it.
-const WRONG = [['windows-1252', 'Western Windows'], ['cp437', 'Western ZIP program (cp437)'], ['cp850', 'Western DOS (cp850)'], ['shift_jis', 'Japanese (Shift-JIS)'], ['gbk', 'Chinese (GBK)'], ['big5', 'Taiwanese (Big5)'], ['euc-kr', 'Korean (EUC-KR)']];
+const WRONG = [['latin1', 'Western Windows'], ['cp437', 'Western ZIP program (cp437)'], ['cp850', 'Western DOS (cp850)'], ['shift_jis', 'Japanese (Shift-JIS)'], ['gbk', 'Chinese (GBK)'], ['big5', 'Taiwanese (Big5)'], ['euc-kr', 'Korean (EUC-KR)']];
 const RIGHT = [['utf-8', 'UTF-8'], ['shift_jis', 'Shift-JIS'], ['euc-jp', 'EUC-JP']];
 const WAYS = { wrong: pick('Was read as', [['auto', 'Find out'], ...WRONG]), right: pick('Really is', [['auto', 'Find out'], ...RIGHT]) };
 const ways = (v) => WRONG.flatMap(([w, wn]) => RIGHT.filter(([r]) => r !== w && (v.wrong === 'auto' || v.wrong === w) && (v.right === 'auto' || v.right === r)).map(([r, rn]) => ({ w, r, 'Was read as': wn, 'Really is': rn })));

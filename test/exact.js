@@ -210,8 +210,8 @@
   await says('Things that stay are no flicker', 'flicker-finder', { a: L.range(12, (i) => frame(`f${pad(i)}`, 2 * i, i > 6 ? flash : null)) }, 'No flicker found');
   const put = (path, body) => { const f = L.file(body, path.split('/').pop()); f.path = path; return f; }, abcSum = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', nil = '0'.repeat(64);
   const release = [put('rel/a.exe', 'abc'), put('rel/a.exe.sig', 'SIG\n'), put('rel/b.zip', 'abc'), put('rel/new.txt', 'x'), put('rel/latest.json', JSON.stringify({ platforms: { w: { url: 'https://example.org/v1/a.exe', signature: 'SIG' }, m: { url: 'https://example.org/v1/a.dmg', signature: '' } } }))];
-  await says('Checksum list with every kind of fault', 'checksum-check', { f: [...release, put('rel/SHA256SUMS.txt', `${abcSum}  a.exe\r\n${nil} *b.zip\r\n${abcSum}  gone.zip\r\n`)] }, '3 of 5', '"OK":"2","Wrong":"1","Missing":"2","Not in the list":"3"');
-  await says('Checksums in release notes', 'checksum-check', { f: release.slice(0, 1), sums: `| File | SHA-256 |\n|---|---|\n| \`a.exe\` | \`${abcSum.toUpperCase()}\` |` }, '✓ Everything matches');
+  await says('Checksum list with every kind of fault', 'checksum-check', { f: [...release, put('rel/SHA256SUMS.txt', `${abcSum}  a.exe\r\n${nil} *b.zip\r\n${abcSum}  gone.zip\r\n`)] }, '3 of 5', '"OK":"1","Wrong":"1","Missing":"2","Not in the list":"3"');
+  await says('Checksums in release notes', 'checksum-check', { f: release.slice(0, 1), sums: `| File | SHA-256 |\n|---|---|\n| \`a.exe\` | \`${abcSum.toUpperCase()}\` |` }, '✓ Everything in the list matches', '"OK":"1"');
 
   /* ---------- workbench, project and Japanese text ---------- */
   const raw = (...x) => Uint8Array.from(x), sj = raw(0x93, 0xfa, 0x96, 0x7b), bin = L.file(raw(0, 0, 0xd2, 4, 0, 0, 1, 0, 0, 4, 0xd2, 9, 0, 0, 0xc0, 0x3f, ...sj), 'a.bin');

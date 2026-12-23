@@ -97,6 +97,7 @@ export function thread(s, max, len, mark) {
       let hi = 0, w = 0;
       // Links are measured whole, so grow the piece and measure it instead of adding up letters.
       for (let step = Math.max(1, lim >> 1), i = 0; step >= 1; step = step === 1 ? 0 : step >> 1) while (i + step <= g.length && len(g.slice(0, i + step).join('')) <= lim) { i += step; hi = i; }
+      if (!hi) fail('One character of this text is too long for a whole post.'); // a letter with hundreds of accents
       const head = g.slice(0, hi + 1).join(''), best = [/\n\s*\n(?![\s\S]*\n\s*\n)/, /[.!?…]["”’)]?\s(?![\s\S]*[.!?…]["”’)]?\s)/, /\s(?!\S*\s)/].map((r) => { const m = head.match(r); return m ? m.index + m[0].length : 0; });
       w = best[0] > head.length * 0.45 ? best[0] : best[1] > head.length * 0.4 ? best[1] : best[2] || g.slice(0, hi).join('').length;
       out.push(left.slice(0, w).trim()); left = left.slice(w).trim();

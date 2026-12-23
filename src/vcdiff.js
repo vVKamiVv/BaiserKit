@@ -1,5 +1,5 @@
 // xdelta3 patches (VCDIFF, RFC 3284): applying and making them. Every number in a patch is checked before it is used.
-import { bytesOf, deutf8, fail, file, tick, utf8 } from './lib.js';
+import { bytesOf, deutf8, fail, file, size as sizeText, tick, utf8 } from './lib.js';
 
 const DAMAGED = 'The patch is damaged or cut off.', MAX = 2 ** 27; // xdelta3 makes at most 16 MB of the new file at a time
 const damaged = () => fail(DAMAGED);
@@ -69,8 +69,9 @@ function lzma2() {
     if ([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0].every((x, i) => raw[i] === x)) {
       const n = (raw[12] + 1) * 4; let i = 14, k = (raw[13] & 0x40 ? 1 : 0) + (raw[13] & 0x80 ? 1 : 0);
       for (; k; k--) while (raw[i++] & 128);
-      if (!raw[12] || raw[13] & 3 || raw[i] !== 0x21 || raw[i + 1] !== 1 || raw[i + 2] > 40) fail('The patch is packed in a way that this tool cannot read.');
-      dict = raw[i + 2] === 40 ? 2 ** 32 : (2 | (raw[i + 2] & 1)) * 2 ** ((raw[i + 2] >> 1) + 11);
+      // A byte of 30 is a memory of 128 MB, and xdelta3 uses 64 MB at most.
+      if (!raw[12] || raw[13] & 3 || raw[i] !== 0x21 || raw[i + 1] !== 1 || raw[i + 2] > 30) fail('The patch is packed in a way that this tool cannot read.');
+      dict = (2 | (raw[i + 2] & 1)) * 2 ** ((raw[i + 2] >> 1) + 11);
       ip = 12 + n; P = null;
     } else if (!dict) damaged();
     // Only as much of the past stays as the packer may look back.
@@ -124,7 +125,7 @@ export async function patchInfo(f) {
 }
 export async function applyPatch(source, patch, ctx) {
   const { comp, at, to } = await patchInfo(patch), unpack = [lzma2(), lzma2(), lzma2()], parts = [];
-  let i = at, sure = true;
+  const most = 2 ** 31 + 4 * source.size; let i = at, sure = true, made = 0;
   while (i < patch.size) {
     if (ctx.signal.aborted) return null;
     ctx.progress(i / patch.size, 'Applying the patch'); await tick();
@@ -136,6 +137,7 @@ export async function applyPatch(source, patch, ctx) {
     const seg = new Uint8Array(await base.slice(from, from + len).arrayBuffer()), r = reader(new Uint8Array(await patch.slice(i + head.at, i + head.at + size).arrayBuffer()));
     i += head.at + size; if (i > patch.size) damaged();
     const want = r.int(), packed = r.byte(); if (want > MAX || packed > 7 || (packed && !comp)) damaged();
+    if ((made += want) > most) fail(`This patch would make a file of more than ${sizeText(most)}, so it is probably damaged.`);
     const long = [r.int(), r.int(), r.int()], sum = ind & 4 ? r.take(4).reduce((x, b) => x * 256 + b, 0) : null;
     // Each step makes at least one byte and needs at most two bytes of code, address or data.
     const [data, inst, addr] = long.map((n, k) => { const b = r.take(n); if (!(packed & (1 << k))) return reader(b); const s = reader(b), plain = s.int(); if (plain > want * 2 + 64) damaged(); return reader(unpack[k](b.subarray(s.at), plain)); });

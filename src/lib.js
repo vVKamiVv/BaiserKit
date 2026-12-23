@@ -68,17 +68,19 @@ export const textBar = (value, name) => h('div', { class: 'copyrow' }, btn('Copy
 // The answer of a tool that checks something and found it bad. The command line ends with exit code 1.
 export const bad = (msg) => h('div', { class: 'error found' }, msg);
 export function uniqueNames(names) {
-  const seen = new Set();
+  const seen = new Set(), next = new Map();
   return names.map((n) => {
-    let out = n;
-    for (let i = 2; seen.has(out.toLowerCase()); i++) out = ext(n) ? `${base(n)} (${i}).${ext(n)}` : `${n} (${i})`;
+    let out = n; const key = n.toLowerCase();
+    for (let i = next.get(key) ?? 2; seen.has(out.toLowerCase()); i++) { out = ext(n) ? `${base(n)} (${i}).${ext(n)}` : `${n} (${i})`; next.set(key, i + 1); }
     seen.add(out.toLowerCase());
     return out;
   });
 }
+// Names can come out of another ZIP. None of them may lead out of the folder that this one is unpacked to.
+const inFolder = (p) => p.split(/[\\/]/).map((x) => x.replace(/^[a-z]:/i, '')).filter((x) => x && x !== '.' && x !== '..').join('/').replace(/^__proto__$/, '_proto_') || 'file';
 export async function zip(files, name = 'files.zip', level = 6) {
   const { zipSync } = await import('fflate');
-  const names = uniqueNames(files.map((f) => f.path ?? f.name));
+  const names = uniqueNames(files.map((f) => inFolder(f.path ?? f.name)));
   const tree = {};
   for (const [i, f] of files.entries()) tree[names[i]] = [await bytesOf(f), { level: /^(image\/(jpeg|png|webp|avif|gif)|video|audio|application\/zip)/.test(f.type) ? 0 : level }];
   return file(zipSync(tree), name);

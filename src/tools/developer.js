@@ -35,7 +35,7 @@ const PATTERNS = [
   ['Email address', '^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$', 'ada@example.com'], ['Web address', '^https?:\\/\\/[^\\s/$.?#][^\\s]*$', 'https://example.com/a?b=1'], ['IPv4 address', '^(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?:\\.(?!$)|$)){4}$', '192.0.2.10'], ['Date YYYY-MM-DD', '^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])$', '2025-03-14'], ['Time 24 h', '^(?:[01]\\d|2[0-3]):[0-5]\\d$', '18:45'],
   ['Hex color', '^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$', '#e5c07b'], ['UUID', '^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$', '3f2504e0-4f89-41d3-9a0c-0305e82c3301'], ['Slug', '^[a-z0-9]+(?:-[a-z0-9]+)*$', 'my-first-post'], ['Username', '^[A-Za-z0-9_]{3,20}$', 'ada_92'], ['Whole number', '^-?\\d+$', '-42'], ['Decimal number', '^-?\\d*\\.?\\d+$', '3.14'],
   ['Phone, international', '^\\+[1-9]\\d{6,14}$', '+14155550123'], ['Semantic version', '^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$', '1.4.0-beta.2'], ['HTML tag', '<([a-zA-Z][\\w-]*)\\b[^>]*>', '<div class="x">'], ['Spaces at the ends', '^\\s+|\\s+$', ' text '], ['Repeated word', '\\b(\\w+)\\s+\\1\\b', 'the the'], ['Text in double quotes', '"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"', '"hello"'],
-  ['MAC address', '^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$', '00:1A:2B:3C:4D:5E'], ['File extension', '\\.([^.\\\\/]+)$', 'photo.png'], ['Strong password (8+, mixed)', '^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^\\w\\s]).{8,}$', 'aB3!aB3!'], ['Latitude, longitude', '^-?(?:[1-8]?\\d(?:\\.\\d+)?|90(?:\\.0+)?),\\s*-?(?:1[0-7]\\d|\\d?\\d|180)(?:\\.\\d+)?$', '48.85, 2.35'], ['Markdown link', '\\[([^\\]]+)\\]\\(([^)]+)\\)', '[text](https://example.com)'],
+  ['MAC address', '^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$', '00:1A:2B:3C:4D:5E'], ['File extension', '\\.([^.\\\\/]+)$', 'photo.png'], ['Strong password (8+, mixed)', '^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^\\w\\s]).{8,}$', 'aB3!aB3!'], ['Latitude, longitude', '^-?(?:[1-8]?\\d(?:\\.\\d+)?|90(?:\\.0+)?),\\s*-?(?:(?:1[0-7]\\d|\\d?\\d)(?:\\.\\d+)?|180(?:\\.0+)?)$', '48.85, 2.35'], ['Markdown link', '\\[([^\\]]+)\\]\\(([^)]+)\\)', '[text](https://example.com)'],
 ];
 const search = (list, q) => { const w = q.toLowerCase().split(/\s+/).filter(Boolean); return list.filter((r) => { const s = Object.values(r).join(' ').toLowerCase(); return w.every((x) => s.includes(x)); }); };
 const lookup = (id, name, desc, list, tags) => tool(id, name, desc, { q: text('Search', '') }, async (v) => rows(search(typeof list === 'function' ? await list() : list, v.q), { wrap: true }), { layout: 'stack', tags });
@@ -57,16 +57,18 @@ const HS = { HS256: 256, HS384: 384, HS512: 512 };
 const hmac = async (alg, key, data) => new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', utf8(key), { name: 'HMAC', hash: `SHA-${HS[alg]}` }, false, ['sign']), utf8(data)));
 const JWT = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
 export const jwtFields = { text: area('Token', JWT, { rows: 6 }), key: text('Secret, to check an HS signature (optional)', '') };
+const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 export async function jwtRead(v) {
   const p = v.text.trim().replace(/^Bearer\s+/i, '').split('.');
   if (p.length !== 3 && p.length !== 2) fail('A JWT has three parts separated by dots.');
   let head, body;
   try { [head, body] = p.slice(0, 2).map((x) => JSON.parse(deutf8(unb64(x)))); } catch { fail('The header or payload is not valid Base64 JSON.'); }
-  const when = (t) => (typeof t === 'number' ? new Date(t * 1000).toLocaleString() : '');
+  if (![head, body].every(isObject)) fail('The header and payload have to be JSON objects.');
+  const when = (t) => new Date(t * 1000).toLocaleString(), dated = (t) => typeof t === 'number';
   const facts = { Algorithm: head.alg ?? 'none' };
-  if (body.iat) facts['Issued'] = when(body.iat);
-  if (body.nbf) facts['Valid from'] = when(body.nbf);
-  if (body.exp) facts['Expires'] = `${when(body.exp)} (${body.exp * 1000 < Date.now() ? 'expired' : 'still valid'})`;
+  if (dated(body.iat)) facts['Issued'] = when(body.iat);
+  if (dated(body.nbf)) facts['Valid from'] = when(body.nbf);
+  if (dated(body.exp)) facts['Expires'] = `${when(body.exp)} (${body.exp * 1000 < Date.now() ? 'expired' : 'still valid'})`;
   facts.Signature = !v.key ? 'Not checked' : HS[head.alg] ? (b64url(await hmac(head.alg, v.key, `${p[0]}.${p[1]}`)) === p[2] ? 'Matches this secret' : 'Does NOT match this secret') : `Can't check ${head.alg} with a secret`;
   return parts(facts, await codeView(JSON.stringify(head, null, 2), 'json', 'header.json'), await codeView(JSON.stringify(body, null, 2), 'json', 'payload.json'));
 }
@@ -74,6 +76,8 @@ tool('jwt-decoder', 'JWT Decoder', 'Read a token\'s header, payload and expiry',
 tool('jwt-generator', 'JWT Generator', 'Sign a token with HS256, HS384 or HS512', { body: area('Payload (JSON)', '{\n  "sub": "123",\n  "name": "Ada"\n}', { rows: 7 }), key: text('Secret', 'change-me'), alg: pick('Algorithm', Object.keys(HS)), exp: numb('Expires after (minutes, 0 = never)', 60, { min: 0 }) }, async (v) => {
   let body;
   try { body = JSON.parse(v.body); } catch (e) { fail(`The payload is not valid JSON: ${e.message}`); }
+  if (!isObject(body)) fail('The payload has to be a JSON object.');
+  if (!v.key) fail('Type a secret.');
   const now = Math.floor(Date.now() / 1000);
   const full = { ...body, iat: body.iat ?? now, ...(v.exp ? { exp: now + Math.round(v.exp * 60) } : {}) };
   const data = [{ alg: v.alg, typ: 'JWT' }, full].map((x) => b64url(utf8(JSON.stringify(x)))).join('.');
@@ -99,7 +103,8 @@ two('ascii-converter', 'ASCII Converter', 'Text to character numbers, and back',
 two('octal-converter', 'Octal Converter', 'Text to base 8, and back', 'Hi!', bytesTo(8, 3), numbers(8), {}, ['Text to octal', 'Octal to text']);
 const fromPoint = (n) => { if (!(n >= 0 && n <= 0x10ffff)) fail(`${n} is not a character number.`); return String.fromCodePoint(n); };
 two('unicode-converter', 'Unicode Converter', 'Text to escape codes for code, HTML or CSS, and back', 'Aé✓😀', (s, v) => [...s].map((c) => { const p = c.codePointAt(0); if (!v.all && p < 128) return c; const x = p.toString(16); return v.fmt === 'html' ? `&#x${x};` : v.fmt === 'css' ? `\\${x} ` : v.fmt === 'es6' ? `\\u{${x}}` : [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''); }).join(''),
-  (s) => s.replace(/\\u\{([0-9a-f]+)\}/gi, (_, x) => fromPoint(parseInt(x, 16))).replace(/\\u([0-9a-f]{4})/gi, (_, x) => String.fromCharCode(parseInt(x, 16))).replace(/&#x([0-9a-f]+);/gi, (_, x) => fromPoint(parseInt(x, 16))).replace(/&#(\d+);/g, (_, x) => fromPoint(+x)).replace(/\\([0-9a-f]{2,6}) ?/gi, (_, x) => fromPoint(parseInt(x, 16))),
+  // One pass, so that a decoded backslash can't start another code. A CSS code of one digit needs its space, or \b in ordinary text would count.
+  (s) => s.replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|&#x([0-9a-f]+);|&#(\d+);|\\([0-9a-f]{2,6}) ?|\\([0-9a-f]) /gi, (_, a, unit, x, n, css, one) => (unit ? String.fromCharCode(parseInt(unit, 16)) : fromPoint(n ? +n : parseInt(a ?? x ?? css ?? one, 16)))),
   { fmt: pick('Format', [['js', 'JavaScript \\u00e9'], ['es6', 'JavaScript \\u{e9}'], ['html', 'HTML &#xe9;'], ['css', 'CSS \\e9']]), all: check('Escape plain letters too') }, ['Text to codes', 'Codes to text']);
 two('code-point-converter', 'Code Point Converter', 'Text to U+ numbers, and back', 'Aé✓😀', (s) => [...s].map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`).join(' '), (s) => s.trim().split(/[\s,]+/).map((x) => { const n = parseInt(x.replace(/^(U\+|0x|\\u\{?)/i, ''), 16); return Number.isNaN(n) ? fail(`"${x}" is not a code point.`) : fromPoint(n); }).join(''), {}, ['Text to U+', 'U+ to text']);
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -138,7 +143,7 @@ export function cron(expr) {
       const [r, st] = part.split('/'); const step = st === undefined ? 1 : Number(st);
       if (!Number.isInteger(step) || step < 1) fail(`"${part}" has a step that is not a positive number.`);
       let a, b;
-      if (r === '*' || r === '?') { a = lo; b = label === 'weekday' ? 6 : hi; } else if (r.includes('-')) { [a, b] = r.split('-').map(val); if (b < a) fail(`"${r}" runs backwards.`); } else { a = val(r); b = st === undefined ? a : hi; }
+      if (r === '*' || r === '?') { a = lo; b = label === 'weekday' ? 6 : hi; } else if (r.includes('-')) { [a, b] = r.split('-').map(val); if (b < a) fail(`"${r}" runs backwards.`); } else { a = val(r); b = st === undefined ? a : label === 'weekday' ? Math.max(a, 6) : hi; }
       for (let i = a; i <= b; i += step) set.add(label === 'weekday' ? i % 7 : i);
     }
     return set;
@@ -185,22 +190,35 @@ export function xmlDoc(s) {
   if (e) { const m = e.textContent.match(/error on line (\d+) at column (\d+): ([^\n]+)/i); fail(m ? `Line ${m[1]}, column ${m[2]}: ${m[3]}` : 'This is not valid XML.'); }
   return d;
 }
+const xmlOpen = (n) => `<${n.nodeName}${[...n.attributes].map((a) => ` ${a.name}="${a.value.replace(/[&<"\t\n\r]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '"': '&quot;' })[c] ?? `&#${c.charCodeAt(0)};`)}"`).join('')}`;
+const xmlAsIs = (n) => (n.nodeType !== 1 ? new XMLSerializer().serializeToString(n) : n.firstChild ? `${xmlOpen(n)}>${[...n.childNodes].map(xmlAsIs).join('')}</${n.nodeName}>` : `${xmlOpen(n)}/>`);
 function xmlLines(n, pad, depth = 0) {
   const p = pad.repeat(depth);
-  if (n.nodeType === 3) return n.data.trim() ? [p + new XMLSerializer().serializeToString(n).trim()] : [];
-  if (n.nodeType !== 1) return [p + new XMLSerializer().serializeToString(n)];
-  const kids = [...n.childNodes].filter((k) => k.nodeType !== 3 || k.data.trim());
-  const open = `<${n.nodeName}${[...n.attributes].map((a) => ` ${a.name}="${a.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')}"`).join('')}`;
-  if (!kids.length) return [`${p}${open}/>`];
-  if (kids.every((k) => k.nodeType === 3 || k.nodeType === 4)) return [`${p}${open}>${kids.map((k) => new XMLSerializer().serializeToString(k)).join('').trim()}</${n.nodeName}>`];
-  return [`${p}${open}>`, ...kids.flatMap((k) => xmlLines(k, pad, depth + 1)), `${p}</${n.nodeName}>`];
+  if (n.nodeType !== 1) return [p + xmlAsIs(n)];
+  const all = [...n.childNodes], kids = all.filter((k) => k.nodeType !== 3 || k.data.trim());
+  // Spaces count in and between words, so an element with text of its own stays as it is.
+  if (kids.some((k) => k.nodeType === 3 || k.nodeType === 4) || n.getAttribute('xml:space') === 'preserve' || (!kids.length && !all.some((k) => k.data.includes('\n')))) return [p + xmlAsIs(n)];
+  return kids.length ? [`${p}${xmlOpen(n)}>`, ...kids.flatMap((k) => xmlLines(k, pad, depth + 1)), `${p}</${n.nodeName}>`] : [`${p}${xmlOpen(n)}/>`];
 }
 T('xml-formatter', 'XML Formatter', 'Indent XML, or squeeze it onto one line', XML, (s, v) => { const d = xmlDoc(s); const head = s.match(/^\s*(<\?xml[^>]*\?>)/)?.[1]; const body = [...d.childNodes].flatMap((n) => xmlLines(n, v.min ? '' : ' '.repeat(v.tab))); return codeView([head, ...body].filter(Boolean).join(v.min ? '' : '\n'), 'xml', 'file.xml'); }, { tab: numb('Indent', 2, { min: 0, max: 8 }), min: check('One line') });
 T('xml-validator', 'XML Validator', 'Check XML and find the line with the mistake', XML, (s) => { const d = xmlDoc(s); return { Result: 'Valid XML', 'Root element': d.documentElement.nodeName, Elements: d.querySelectorAll('*').length, Attributes: [...d.querySelectorAll('*')].reduce((a, e) => a + e.attributes.length, 0) }; });
 const HTML = '<div class="card"><h1>Title</h1><p>Some <b>bold</b> text.</p><!-- note --><ul><li>One</li><li>Two</li></ul></div>';
-T('html-formatter', 'HTML Formatter', 'Indent HTML, with its CSS and JavaScript', HTML, async (s, v) => codeView(await formatWith(s, 'html', ['html', 'postcss', 'babel', 'estree'], { tabWidth: v.tab, printWidth: v.w, htmlWhitespaceSensitivity: 'ignore' }), 'xml', 'page.html'), { tab: numb('Indent', 2, { min: 1, max: 8 }), w: numb('Line width', 100, { min: 40, max: 400 }) });
+T('html-formatter', 'HTML Formatter', 'Indent HTML, with its CSS and JavaScript', HTML, async (s, v) => codeView(await formatWith(s, 'html', ['html', 'postcss', 'babel', 'estree'], { tabWidth: v.tab, printWidth: v.w }), 'xml', 'page.html'), { tab: numb('Indent', 2, { min: 1, max: 8 }), w: numb('Line width', 100, { min: 40, max: 400 }) });
 const saved = (a, b) => note(`${size(utf8(a).length)} → ${size(utf8(b).length)}, ${num((1 - utf8(b).length / (utf8(a).length || 1)) * 100, 1)}% smaller`);
-T('html-minifier', 'HTML Minifier', 'Remove comments and spare spaces from HTML', HTML.replace(/></g, '>\n  <'), (s, v) => { const out = keepStrings(s, /(<(?:pre|textarea|script|style)\b[\s\S]*?<\/(?:pre|textarea|script|style)>)/i, (x) => (v.keep ? x : x.replace(/<!--(?!\[if)[\s\S]*?-->/g, '')).replace(/\s+/g, ' ').replace(/> (?=<)/g, v.gap ? '> ' : '>')).trim(); return parts(code(out, 'page.min.html'), saved(s, out)); }, { gap: check('Keep one space between tags (safer for inline text)', false), keep: check('Keep comments') });
+const HTML_PIECES = /(<(pre|textarea|script|style)\b[\s\S]*?<\/\2\s*>)|(<!--[\s\S]*?-->)|(<[/!]?[a-z](?:"[^"]*"|'[^']*'|[^'">])*>)|(\s+)|[^<\s]+|</gi;
+function minHtml(s, v) {
+  let out = '', gap = false, after = false;
+  for (const [x, raw, , comment, tag, space] of s.matchAll(HTML_PIECES)) {
+    if (space) { gap = true; continue; }
+    if (comment && !v.keep && !comment.startsWith('<!--[if')) continue;
+    const isTag = !!(raw ?? comment ?? tag);
+    if (gap && out && (v.gap || !(after && isTag))) out += ' ';
+    out += tag ? keepStrings(x, /("[^"]*"|'[^']*')/, (y) => y.replace(/\s+/g, ' ')) : x;
+    gap = false; after = isTag;
+  }
+  return out;
+}
+T('html-minifier', 'HTML Minifier', 'Remove comments and spare spaces from HTML', HTML.replace(/></g, '>\n  <'), (s, v) => { const out = minHtml(s, v); return parts(code(out, 'page.min.html'), saved(s, out)); }, { gap: check('Keep one space between tags (safer for inline text)', false), keep: check('Keep comments') });
 const CSS = '.card { color: #ff0000; margin: 0px 0px; }\n/* note */\n.card:hover { color: red; background: rgba(0,0,0,.5) }';
 T('css-formatter', 'CSS Formatter', 'Indent CSS, SCSS or Less', CSS, async (s, v) => codeView(await formatWith(s, v.lang, ['postcss'], { tabWidth: v.tab }), 'css', 'style.css'), { lang: pick('Language', [['css', 'CSS'], ['scss', 'SCSS'], ['less', 'Less']]), tab: numb('Indent', 2, { min: 1, max: 8 }) });
 T('css-minifier', 'CSS Minifier', 'Make CSS as small as possible', CSS, async (s, v) => { const { minify } = await import('csso'); let out; try { out = minify(s, { restructure: v.deep, comments: false }).css; } catch (e) { fail(e.message); } return parts(code(out, 'style.min.css'), saved(s, out)); }, { deep: check('Also merge rules', true) });
@@ -214,7 +232,7 @@ const cleaner = (test) => (s, v) => { let n = 0; const extra = new Set((v.more ?
 T('url-cleaner', 'URL Cleaner', 'Remove tracking tags from links, one per line', 'https://example.com/post?id=7&utm_source=mail&fbclid=abc#top', cleaner(TRACK), { more: text('Also remove these (optional)', ''), hash: check('Remove the # part') }, { tags: 'tracking privacy' });
 T('utm-cleaner', 'UTM Cleaner', 'Remove only utm_ tags from links', 'https://example.com/post?id=7&utm_source=mail&utm_medium=email', cleaner(/^utm_/i));
 T('query-string-builder', 'Query String Builder', 'Build a query string from name = value lines', 'color = red\nsize = M\ntag = a b', (s, v) => { const p = new URLSearchParams(); s.split('\n').filter((l) => l.trim()).forEach((l) => { const i = l.indexOf('='); p.append((i < 0 ? l : l.slice(0, i)).trim(), i < 0 ? '' : l.slice(i + 1).trim()); }); const q = v.pct ? p.toString().replace(/\+/g, '%20') : p.toString(); return code(v.base ? v.base + (v.base.includes('?') ? '&' : '?') + q : `?${q}`); }, { base: text('Address (optional)', ''), pct: check('Spaces as %20') });
-T('query-string-parser', 'Query String Parser', 'Read the values in a query string', '?color=red&size=M&tag=a+b&tag=c', (s) => { const l = [...new URLSearchParams(s.includes('?') ? s.slice(s.indexOf('?') + 1).split('#')[0] : s.trim())]; const o = {}; for (const [k, x] of l) o[k] = k in o ? [].concat(o[k], x) : x; return parts(rows(l.map(([Name, Value]) => ({ Name, Value })), { wrap: true }), code(JSON.stringify(o, null, 2), 'query.json')); });
+T('query-string-parser', 'Query String Parser', 'Read the values in a query string', '?color=red&size=M&tag=a+b&tag=c', (s) => { const l = [...new URLSearchParams(s.includes('?') ? s.slice(s.indexOf('?') + 1).split('#')[0] : s.trim())]; const o = { __proto__: null }; for (const [k, x] of l) o[k] = k in o ? [].concat(o[k], x) : x; return parts(rows(l.map(([Name, Value]) => ({ Name, Value })), { wrap: true }), code(JSON.stringify(o, null, 2), 'query.json')); });
 tool('utm-builder', 'UTM Builder', 'Add campaign tags to a link', { url: text('Page address', 'https://example.com/sale'), source: text('Source', 'newsletter'), medium: text('Medium', 'email'), campaign: text('Campaign', 'spring_sale'), term: text('Term (optional)', ''), content: text('Content (optional)', '') }, (v) => { const u = urlOf(v.url); for (const k of ['source', 'medium', 'campaign', 'term', 'content']) if (v[k].trim()) u.searchParams.set(`utm_${k}`, v[k].trim()); return code(u.href); });
 
 /* ---------- HTTP requests ---------- */
@@ -232,10 +250,10 @@ const GEN = {
 };
 function shellWords(s) {
   const out = []; let cur = '', has = false;
-  s = s.replace(/[\\^`]\r?\n/g, ' ');
+  const wrap = (i, re) => s.slice(i, i + 3).match(re)?.[0].length ?? 0; // a line that goes on below
   for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (/\s/.test(c)) { if (has) out.push(cur); cur = ''; has = false; } else if (c === '\\') { cur += s[++i] ?? ''; has = true; } else if (c === '$' && s[i + 1] === "'") { has = true; for (i += 2; i < s.length && s[i] !== "'"; i++) { if (s[i] === '\\') { const n = s[++i]; cur += { n: '\n', t: '\t', r: '\r' }[n] ?? n; } else cur += s[i]; } } else if (c === "'") { has = true; const e = s.indexOf("'", i + 1); if (e < 0) fail('A single quote is not closed.'); cur += s.slice(i + 1, e); i = e; } else if (c === '"') { has = true; for (i++; s[i] !== '"'; i++) { if (i >= s.length) fail('A double quote is not closed.'); if (s[i] === '\\' && /["\\$`]/.test(s[i + 1])) i++; cur += s[i]; } } else { cur += c; has = true; }
+    const c = s[i], on = wrap(i, /^[\\^`]\r?\n/);
+    if (on) i += on - 1; else if (/\s/.test(c)) { if (has) out.push(cur); cur = ''; has = false; } else if (c === '\\') { cur += s[++i] ?? ''; has = true; } else if (c === '$' && s[i + 1] === "'") { has = true; for (i += 2; i < s.length && s[i] !== "'"; i++) { if (s[i] === '\\') { const n = s[++i]; cur += { n: '\n', t: '\t', r: '\r' }[n] ?? n; } else cur += s[i]; } } else if (c === "'") { has = true; const e = s.indexOf("'", i + 1); if (e < 0) fail('A single quote is not closed.'); cur += s.slice(i + 1, e); i = e; } else if (c === '"') { has = true; for (i++; s[i] !== '"'; i++) { if (i >= s.length) fail('A double quote is not closed.'); const go = wrap(i, /^\\\r?\n/); if (go) { i += go - 1; continue; } if (s[i] === '\\' && /["\\$`]/.test(s[i + 1])) i++; cur += s[i]; } } else { cur += c; has = true; }
   }
   if (has) out.push(cur);
   return out;
@@ -244,7 +262,7 @@ export function parseCurl(s) {
   const w = shellWords(s.trim());
   if (!/^curl(\.exe)?$/.test(w.shift() ?? '')) fail('The command has to start with "curl".');
   const r = { method: '', url: '', headers: {}, body: '', user: '' }; const data = []; let get = false;
-  const WITH = /^(-[AbeomxcwETKLUyYzCrF]|--(user-agent|cookie|referer|output|max-time|proxy|cookie-jar|write-out|cert|key|cacert|connect-timeout|retry|form|resolve|interface|range))$/;
+  const WITH = /^(-[AbeomxcwETKUyYzCrF]|--(user-agent|cookie|referer|output|max-time|proxy|cookie-jar|write-out|cert|key|cacert|connect-timeout|retry|form|resolve|interface|range))$/;
   for (let i = 0; i < w.length; i++) {
     let a = w[i], val = null;
     if (/^--[\w-]+=/.test(a)) { val = a.slice(a.indexOf('=') + 1); a = a.slice(0, a.indexOf('=')); } else if (/^-[XHdu]./.test(a)) { val = a.slice(2); a = a.slice(0, 2); }
@@ -258,9 +276,10 @@ export function parseCurl(s) {
     else if (WITH.test(a)) take(); else if (!a.startsWith('-')) r.url = a;
   }
   if (!r.url) fail('There is no address in this command.');
-  if (get) r.url += (r.url.includes('?') ? '&' : '?') + data.join('&'); else r.body = data.join('&');
+  if (!get) r.body = data.join('&'); else if (data.length) r.url += (r.url.includes('?') ? '&' : '?') + data.join('&');
   if (r.body && !Object.keys(r.headers).some((k) => /^content-type$/i.test(k))) r.headers['Content-Type'] = 'application/x-www-form-urlencoded';
   r.method ||= r.body ? 'POST' : 'GET';
+  if (!/^[\w-]+$/.test(r.method)) fail(`"${r.method}" is not a request method.`);
   return r;
 }
 const TARGET = [['fetch', 'JavaScript fetch'], ['axios', 'axios'], ['python', 'Python requests'], ['httpie', 'HTTPie'], ['curl', 'cURL, tidied']];
@@ -451,7 +470,7 @@ tool('semver-parser', 'SemVer Parser', 'Read a version number, or sort several',
 T('github-url-parser', 'GitHub URL Parser', 'Read the owner, repository, branch and file from a link', 'https://github.com/electron/electron/blob/main/docs/README.md#L10-L20', (s) => { const ssh = s.trim().match(/^git@github\.com:([^/]+)\/(.+?)(?:\.git)?$/); const u = ssh ? null : urlOf(s); if (u && !/(^|\.)github(usercontent)?\.com$/.test(u.hostname)) fail('That is not a GitHub link.'); const p = ssh ? [ssh[1], ssh[2]] : u.pathname.split('/').filter(Boolean); if (p.length < 1) fail('The link has no owner.'); const [owner, repoRaw, kind, ref, ...rest] = p; const repo = repoRaw?.replace(/\.git$/, ''); const path = rest.join('/'); const o = { Owner: owner, Repository: repo ?? '', Kind: { blob: 'File', tree: 'Folder', issues: 'Issue', pull: 'Pull request', commit: 'Commit', releases: 'Release' }[kind] ?? (repo ? 'Repository' : 'Profile') }; if (kind === 'blob' || kind === 'tree') { o['Branch or commit'] = ref; o.Path = path; if (kind === 'blob') o['Raw file'] = `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${path}`; } else if (ref) o.Number = ref; if (u?.hash) o.Lines = u.hash.slice(1); if (repo) { o['Clone (HTTPS)'] = `https://github.com/${owner}/${repo}.git`; o['Clone (SSH)'] = `git@github.com:${owner}/${repo}.git`; } return o; });
 
 /* ---------- SQL and mock data ---------- */
-export const sqlValue = (x) => (x === null || x === undefined || x === '' ? 'NULL' : typeof x === 'number' || typeof x === 'boolean' ? String(x).toUpperCase() : typeof x === 'object' ? `'${JSON.stringify(x).replace(/'/g, "''")}'` : `'${String(x).replace(/'/g, "''")}'`);
+export const sqlValue = (x) => (x === null || x === undefined ? 'NULL' : typeof x === 'number' || typeof x === 'boolean' ? String(x).toUpperCase() : typeof x === 'object' ? `'${JSON.stringify(x).replace(/'/g, "''")}'` : `'${String(x).replace(/'/g, "''")}'`);
 export const quoteName = (s, q) => (q === '[' ? `[${s.replace(/]/g, ']]')}]` : q ? q + s.replaceAll(q, q + q) + q : /^[A-Za-z_]\w*$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`);
 export const QUOTE = { q: pick('Names in', [['', 'Plain'], ['"', '"double quotes"'], ['`', '`backticks` (MySQL)'], ['[', '[brackets] (SQL Server)']]) };
 export function toSql(list, table, { q = '', batch = 100, create = false } = {}) {
@@ -475,7 +494,8 @@ screen('javascript-playground', 'JavaScript Playground', 'Run JavaScript and rea
 /* ---------- networks ---------- */
 export const ip4 = (s) => { const m = s.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/); if (!m || m.slice(1).some((x) => +x > 255)) fail(`"${s.trim()}" is not an IPv4 address.`); return m.slice(1).reduce((a, x) => a * 256 + +x, 0); };
 export const dot = (n) => [24, 16, 8, 0].map((b) => Math.floor(n / 2 ** b) % 256).join('.');
-const cidr = (s) => { const [a, p] = s.trim().split('/'); const ip = ip4(a); let bits = p === undefined ? 32 : Number(p); if (p?.includes('.')) { const m = ip4(p); bits = m.toString(2).padStart(32, '0').indexOf('0'); if (bits < 0) bits = 32; if (m !== 2 ** 32 - 2 ** (32 - bits)) fail(`${p} is not a subnet mask.`); } if (!Number.isInteger(bits) || bits < 0 || bits > 32) fail('The prefix has to be 0 to 32.'); const n = 2 ** (32 - bits); return { ip, bits, size: n, net: Math.floor(ip / n) * n }; };
+const prefix = (p, max) => (p === undefined ? max : /^\d+$/.test(p) ? +p : NaN);
+const cidr = (s) => { const [a, p, more] = s.trim().split('/'); if (more !== undefined) fail('Write one address and one prefix, such as 10.0.0.5/24.'); const ip = ip4(a); let bits = prefix(p, 32); if (p?.includes('.')) { const m = ip4(p); bits = m.toString(2).padStart(32, '0').indexOf('0'); if (bits < 0) bits = 32; if (m !== 2 ** 32 - 2 ** (32 - bits)) fail(`${p} is not a subnet mask.`); } if (!Number.isInteger(bits) || bits < 0 || bits > 32) fail('The prefix has to be 0 to 32.'); const n = 2 ** (32 - bits); return { ip, bits, size: n, net: Math.floor(ip / n) * n }; };
 const kindOf = (n) => [['10.0.0.0/8', 'Private'], ['172.16.0.0/12', 'Private'], ['192.168.0.0/16', 'Private'], ['127.0.0.0/8', 'This computer (loopback)'], ['169.254.0.0/16', 'Link-local'], ['100.64.0.0/10', 'Shared by providers (CGNAT)'], ['224.0.0.0/4', 'Multicast'], ['240.0.0.0/4', 'Reserved']].find(([c]) => { const x = cidr(c); return n >= x.net && n < x.net + x.size; })?.[1] ?? 'Public';
 const usable = (c) => (c.bits >= 31 ? [c.net, c.net + c.size - 1, c.size] : [c.net + 1, c.net + c.size - 2, c.size - 2]);
 tool('subnet-calculator', 'Subnet Calculator', 'Network, broadcast and host range of an IPv4 subnet', { c: text('Address and prefix', '192.168.1.130/26', { hint: 'Such as 10.0.0.5/24 or 10.0.0.5/255.255.255.0' }) }, (v) => { const c = cidr(v.c), [a, b, n] = usable(c); return { Network: `${dot(c.net)}/${c.bits}`, Mask: dot(2 ** 32 - c.size), 'Wildcard mask': dot(c.size - 1), 'First host': dot(a), 'Last host': dot(b), Broadcast: c.bits >= 31 ? 'none' : dot(c.net + c.size - 1), 'Usable hosts': n, 'All addresses': c.size, Kind: kindOf(c.ip), 'Mask in binary': (2 ** 32 - c.size).toString(2).padStart(32, '0').replace(/.{8}(?=.)/g, '$&.') }; }, { tags: 'network ip cidr' });
@@ -485,7 +505,7 @@ tool('ip-range-to-cidr', 'IP Range to CIDR', 'The smallest list of networks that
 export function ip6(s) { let t = s.trim().split('%')[0]; const v4 = t.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/); if (v4) { const n = ip4(v4[2]); t = `${v4[1]}${Math.floor(n / 65536).toString(16)}:${(n % 65536).toString(16)}`; } const h2 = t.split('::'); const bad = () => fail(`"${s.trim()}" is not an IPv6 address.`); if (h2.length > 2) bad(); const l = h2[0] ? h2[0].split(':') : [], r = h2[1] ? h2[1].split(':') : []; const gap = 8 - l.length - r.length; if (h2.length === 2 ? gap < 1 : gap !== 0) bad(); const all = [...l, ...Array(h2.length === 2 ? gap : 0).fill('0'), ...r]; if (all.some((x) => !/^[0-9a-f]{1,4}$/i.test(x))) bad(); return all.reduce((a, x) => (a << 16n) | BigInt(parseInt(x, 16)), 0n); }
 const full6 = (n) => n.toString(16).padStart(32, '0').match(/.{4}/g);
 export const short6 = (n) => { const g = full6(n).map((x) => parseInt(x, 16).toString(16)); let best = [-1, 1]; for (let i = 0; i < 8; i++) { let j = i; while (g[j] === '0') j++; if (j - i > best[1]) best = [i, j - i]; } return best[0] < 0 ? g.join(':') : `${g.slice(0, best[0]).join(':')}::${g.slice(best[0] + best[1]).join(':')}`; };
-tool('ipv6-calculator', 'IPv6 Calculator', 'Expand, shorten and split IPv6 addresses', { c: text('Address, with or without a prefix', '2001:db8::a:1/64') }, (v) => { const [a, p = '128'] = v.c.split('/'); const n = ip6(a), bits = Number(p); if (!Number.isInteger(bits) || bits < 0 || bits > 128) fail('The prefix has to be 0 to 128.'); const hostBits = BigInt(128 - bits), net = (n >> hostBits) << hostBits, last = net + (1n << hostBits) - 1n; const top = Number(n >> 112n); return { Short: short6(n), Full: full6(n).join(':'), Network: `${short6(net)}/${bits}`, 'First address': short6(net), 'Last address': short6(last), Addresses: (1n << hostBits).toLocaleString('en-US'), Kind: n === 1n ? 'This computer (loopback)' : n === 0n ? 'Unspecified' : (top & 0xffc0) === 0xfe80 ? 'Link-local' : (top & 0xfe00) === 0xfc00 ? 'Private (unique local)' : (top & 0xff00) === 0xff00 ? 'Multicast' : n >> 96n === 0x20010db8n ? 'Documentation' : (top & 0xe000) === 0x2000 ? 'Public' : 'Reserved', 'Reverse DNS name': `${full6(n).join('').split('').reverse().join('.')}.ip6.arpa` }; });
+tool('ipv6-calculator', 'IPv6 Calculator', 'Expand, shorten and split IPv6 addresses', { c: text('Address, with or without a prefix', '2001:db8::a:1/64') }, (v) => { const [a, p, more] = v.c.trim().split('/'); if (more !== undefined) fail('Write one address and one prefix.'); const n = ip6(a), bits = prefix(p, 128); if (!Number.isInteger(bits) || bits < 0 || bits > 128) fail('The prefix has to be 0 to 128.'); const hostBits = BigInt(128 - bits), net = (n >> hostBits) << hostBits, last = net + (1n << hostBits) - 1n; const top = Number(n >> 112n); return { Short: short6(n), Full: full6(n).join(':'), Network: `${short6(net)}/${bits}`, 'First address': short6(net), 'Last address': short6(last), Addresses: (1n << hostBits).toLocaleString('en-US'), Kind: n === 1n ? 'This computer (loopback)' : n === 0n ? 'Unspecified' : (top & 0xffc0) === 0xfe80 ? 'Link-local' : (top & 0xfe00) === 0xfc00 ? 'Private (unique local)' : (top & 0xff00) === 0xff00 ? 'Multicast' : n >> 96n === 0x20010db8n ? 'Documentation' : (top & 0xe000) === 0x2000 ? 'Public' : 'Reserved', 'Reverse DNS name': `${full6(n).join('').split('').reverse().join('.')}.ip6.arpa` }; });
 tool('ip-converter', 'IP Converter', 'An IPv4 address as a number, hex, binary and IPv6', { a: text('Address or number', '192.168.1.1') }, (v) => { const s = v.a.trim(); const n = /^\d+$/.test(s) ? Number(s) : /^0x[0-9a-f]+$/i.test(s) ? parseInt(s, 16) : ip4(s); if (n > 2 ** 32 - 1) fail('That number is too big for an IPv4 address.'); const x = n.toString(16).padStart(8, '0'); return { Address: dot(n), Decimal: String(n), Hex: `0x${x.toUpperCase()}`, Binary: n.toString(2).padStart(32, '0').replace(/.{8}(?=.)/g, '$&.'), Octal: dot(n).split('.').map((o) => `0${(+o).toString(8)}`).join('.'), 'As IPv6': `::ffff:${x.slice(0, 4).replace(/^0{1,3}/, '')}:${x.slice(4).replace(/^0{1,3}/, '')}`, 'Reverse DNS name': `${dot(n).split('.').reverse().join('.')}.in-addr.arpa`, Kind: kindOf(n) }; });
 const WHO = [['u', 'Owner'], ['g', 'Group'], ['o', 'Others']], CAN = [['r', 'read', 4], ['w', 'write', 2], ['x', 'run', 1]];
 tool('chmod-calculator', 'Chmod Calculator', 'Linux file permissions as a number and as letters', { mode: pick('Enter as', [['box', 'Tick boxes'], ['text', 'Number or letters']]), t: text('Value', '755', { hint: 'Such as 644 or rwxr-xr-x', when: (v) => v.mode === 'text' }), ...Object.fromEntries(WHO.flatMap(([a, A]) => CAN.map(([b, B]) => [a + b, check(`${A}: ${B}`, b === 'r' || (b === 'x') || a + b === 'uw', { when: (v) => v.mode === 'box' })]))) }, (v) => {
@@ -534,7 +554,7 @@ tool('hex-viewer', 'Hex Viewer', 'Look at the raw bytes of a file of any size', 
 }, { layout: 'stack' });
 
 /* ---------- numbers and layout ---------- */
-tool('number-base-converter', 'Number Base Converter', 'Binary, octal, decimal, hex and any base up to 36', { n: text('Number', '255'), from: numb('Its base', 10, { min: 2, max: 36 }), to: numb('Another base', 36, { min: 2, max: 36 }) }, (v) => { if (![v.from, v.to].every((b) => Number.isInteger(b) && b >= 2 && b <= 36)) fail('A base has to be a whole number from 2 to 36.'); const s = v.n.trim().toLowerCase().replace(/[\s_,]/g, '').replace(v.from === 16 ? /^0x/ : v.from === 2 ? /^0b/ : v.from === 8 ? /^0o/ : /^(?!)/, ''); const neg = s.startsWith('-'); let n = 0n; for (const c of neg ? s.slice(1) : s) { const d = parseInt(c, 36); if (Number.isNaN(d) || d >= v.from) fail(`"${c}" is not a digit in base ${v.from}.`); n = n * BigInt(v.from) + BigInt(d); } const out = (b) => (neg ? '-' : '') + n.toString(b); return { Decimal: out(10), Hex: out(16).toUpperCase(), Binary: out(2).replace(/\B(?=(\d{4})+(?!\d))/g, ' '), Octal: out(8), [`Base ${v.to}`]: out(v.to).toUpperCase(), 'Bits needed': n.toString(2).length }; }, { tags: 'binary hexadecimal' });
+tool('number-base-converter', 'Number Base Converter', 'Binary, octal, decimal, hex and any base up to 36', { n: text('Number', '255'), from: numb('Its base', 10, { min: 2, max: 36 }), to: numb('Another base', 36, { min: 2, max: 36 }) }, (v) => { if (![v.from, v.to].every((b) => Number.isInteger(b) && b >= 2 && b <= 36)) fail('A base has to be a whole number from 2 to 36.'); const [, minus, s] = v.n.toLowerCase().replace(/[\s_,]/g, '').match(v.from === 16 ? /^(-?)(?:0x)?(.*)$/ : v.from === 2 ? /^(-?)(?:0b)?(.*)$/ : v.from === 8 ? /^(-?)(?:0o)?(.*)$/ : /^(-?)(.*)$/); if (!s) fail('Type a number.'); let n = 0n; for (const c of s) { const d = parseInt(c, 36); if (Number.isNaN(d) || d >= v.from) fail(`"${c}" is not a digit in base ${v.from}.`); n = n * BigInt(v.from) + BigInt(d); } const out = (b) => (n ? minus : '') + n.toString(b); return { Decimal: out(10), Hex: out(16).toUpperCase(), Binary: out(2).replace(/\B(?=(\d{4})+(?!\d))/g, ' '), Octal: out(8), [`Base ${v.to}`]: out(v.to).toUpperCase(), 'Bits needed': n.toString(2).length }; }, { tags: 'binary hexadecimal' });
 const px = (x) => `${+x.toFixed(4)}`;
 tool('px-to-rem', 'PX to REM', 'Pixels to rem units and back', { p: numb('Pixels', 24), r: numb('or rem', 1.5), base: numb('Root size (px)', 16, { min: 1 }) }, (v) => parts({ [`${px(v.p)}px`]: `${px(v.p / v.base)}rem`, [`${px(v.r)}rem`]: `${px(v.r * v.base)}px` }, rows([8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96].map((x) => ({ px: x, rem: px(x / v.base) })))), { tags: 'css em' });
 export const clampCss = (a, b, w1, w2, root = 16) => { if (!(w2 > w1)) fail('The wide screen has to be wider than the narrow one.'); const slope = (b - a) / (w2 - w1), base = a - slope * w1; return `clamp(${px(Math.min(a, b) / root)}rem, ${px(base / root)}rem ${slope < 0 ? '-' : '+'} ${px(Math.abs(slope) * 100)}vw, ${px(Math.max(a, b) / root)}rem)`; };

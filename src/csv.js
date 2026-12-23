@@ -5,11 +5,12 @@ const papa = () => umd('/lib/papaparse/papaparse.min.js', 'Papa');
 export async function parse(text, { delimiter = '', header = true } = {}) {
   const r = (await papa()).parse(text.replace(/^\uFEFF/, ''), { delimiter, skipEmptyLines: 'greedy' });
   if (!r.data.length) fail('There is no data here.');
-  const width = r.data.reduce((m, x) => Math.max(m, x.length), 0), seen = new Set();
+  const width = r.data.reduce((m, x) => Math.max(m, x.length), 0), seen = new Set(), next = new Map();
+  if (width * r.data.length - sum(r.data.map((x) => x.length)) > 1e7) fail(`One row has ${num(width)} columns, but most of the ${num(r.data.length)} rows have far fewer. Check which character separates the columns.`);
   const cols = range(width, (i) => {
     const name = (header && r.data[0][i]?.trim()) || `Column ${i + 1}`;
     let out = name;
-    for (let k = 2; seen.has(out); k++) out = `${name} ${k}`;
+    for (let k = next.get(name) ?? 2; seen.has(out); k++) { out = `${name} ${k}`; next.set(name, k + 1); }
     seen.add(out);
     return out;
   });

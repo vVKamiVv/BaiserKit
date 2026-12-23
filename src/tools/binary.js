@@ -113,11 +113,11 @@ T('binary-table', 'Binary Table', 'Read an archive index or any list of records 
   cols: area('Columns', '', { rows: 6, def: 'a u32\nb u32\nc u32\nd u32', hint: 'One per line: a name, a type and, if it does not follow the last one, where it is in the row. "offset x32", "speed f32 be", "name sjis[24] 0x10". Types: u, s and x (hex) with 8, 16, 32 or 64, f16, f32, f64, and hex, ascii, utf8, sjis, eucjp, utf16 with a length in bytes.' }),
   q: text('Only rows that hold (optional)', '', { hint: 'A number, or part of a text. Set the rows to 0 to look through the whole file.' }), base: BASE,
 }, async (v) => {
-  const cols = columns(v.cols, v.order), base = offset(v.base, 'an address'), start = place(v.start, base), MAX = 200_000;
+  const cols = columns(v.cols, v.order), base = offset(v.base, 'an address'), start = place(v.start, base);
   if (!cols.length) fail('Add at least one column.');
   const need = Math.max(...cols.map((c) => c.end)), row = Math.floor(v.size) || need;
   if (row < need) fail(`The columns need ${num(need)} bytes, but a row has only ${num(row)}.`);
-  const there = Math.max(0, Math.floor((v.f.size - start - need) / row) + 1), want = v.n ? Math.min(Math.floor(v.n), there) : there, n = Math.min(want, MAX);
+  const MAX = Math.min(200_000, Math.max(1, Math.floor(2 ** 28 / row))), there = Math.max(0, Math.floor((v.f.size - start - need) / row) + 1), want = v.n ? Math.min(Math.floor(v.n), there) : there, n = Math.min(want, MAX);
   if (!n) fail(`There is no full row at ${at(start)}. The file has ${num(v.f.size)} bytes.`);
   const b = await bytesOf(v.f.slice(start, start + n * row)), d = new DataView(b.buffer), q = v.q.trim(), wanted = WHOLE.test(q) ? big(q) : q && Number.isFinite(+q) ? +q : null, list = [];
   const holds = (x, c) => (c.isText ? x.includes(q) : wanted !== null && (x == wanted || (typeof wanted === 'number' && x === Math.fround(wanted)))); // == because 5n and 5 are the same number here

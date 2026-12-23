@@ -5,6 +5,7 @@ import { readText } from '../bytes.js';
 import { hashFile } from '../hash.js';
 import { flatten, parseJson } from '../json.js';
 import { parse } from '../csv.js';
+import { yamlToJson } from './data.js';
 import { cuesOf, readSubs } from '../subtitles.js';
 import { chart } from '../views.js';
 
@@ -73,8 +74,8 @@ function po(t) {
 async function units(f, col) {
   const { text: t } = await read(f), e = ext(f.name);
   if (TABLE.test(e)) { const r = await parse(t), i = r.cols.indexOf(col); return r.rows.map((x, n) => ({ at: `row ${n + 2}`, text: x[i < 0 ? 0 : i] ?? '' })); }
-  if (e === 'json' || e === 'yml' || e === 'yaml') { const d = e === 'json' ? parseJson(t) : (await import('js-yaml')).load(t); return Object.entries(flatten(d)).filter(([, x]) => typeof x === 'string').map(([key, x]) => ({ at: key, key, text: x })); }
-  if (PAIRS.test(e)) { let head = ''; return t.split(/\r?\n/).flatMap((l) => { const h = l.match(/^\s*\[(.+)\]\s*$/); if (h) { head = `${h[1]}.`; return []; } const m = l.match(/^\s*(?![#;!]|\/\/)("(?:[^"\\]|\\.)*"|[^=:]+?)\s*[=:]\s*(.*?)\s*;?\s*$/); return m ? [{ at: head + m[1], key: head + m[1], text: m[2].replace(/^"(.*)"$/, '$1') }] : []; }); }
+  if (e === 'json' || e === 'yml' || e === 'yaml') { const d = e === 'json' ? parseJson(t) : await yamlToJson(t); return Object.entries(flatten(d)).filter(([, x]) => typeof x === 'string').map(([key, x]) => ({ at: key, key, text: x })); }
+  if (PAIRS.test(e)) { let head = ''; return t.split(/\r?\n/).flatMap((l) => { const h = l.match(/^\s*\[(.+)\]\s*$/); if (h) { head = `${h[1]}.`; return []; } const m = l.trim().match(/^(?![#;!]|\/\/)("(?:[^"\\]|\\.)*"\s*|[^=:]+)[=:](.*)$/), k = m && head + m[1].trimEnd(); return m ? [{ at: k, key: k, text: m[2].trim().replace(/;$/, '').trimEnd().replace(/^"(.*)"$/, '$1') }] : []; }); }
   if (SUBS.test(e)) return cuesOf(readSubs(t)).map((c, i) => ({ at: `subtitle ${i + 1}`, text: c.text, shape: c.from.toFixed(1) }));
   return t.replace(/\r?\n$/, '').split(/\r?\n/).map((l, i) => ({ at: `line ${i + 1}`, text: l }));
 }

@@ -24,10 +24,10 @@ const CODES = {
 const tables = new Map();
 function table(enc) {
   if (!tables.has(enc)) {
-    const map = new Map(), read = new TextDecoder(DOS[enc] ? 'utf-8' : enc);
+    const map = new Map(), read = new TextDecoder(DOS[enc] ? 'utf-8' : enc); // for browsers, "latin1" is another name of Windows-1252
     for (const c of CODES[enc]?.() ?? ALL) { const s = DOS[enc] ? DOS[enc][c[0] - 0x80] : read.decode(Uint8Array.from(c)); if (!s.includes('\ufffd') && [...s].length === 1 && !map.has(s)) map.set(s, c); }
     // Text read as plain Latin-1 has these where Windows-1252 has dashes and quotes.
-    if (enc === 'windows-1252') for (const [b] of ALL.slice(0, 32)) map.set(String.fromCharCode(b), [b]);
+    if (enc === 'latin1') for (const [b] of ALL.slice(0, 32)) map.set(String.fromCharCode(b), [b]);
     tables.set(enc, map);
   }
   return tables.get(enc);

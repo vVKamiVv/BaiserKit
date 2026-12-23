@@ -1,6 +1,6 @@
 // Colour, CSS, type and SVG tools. Imported by app.js.
 import { area, check, code, color, group, note, numb, one, parts, pick, rows, slide, stage, text } from '../registry.js';
-import { b64, base, bytesOf, canvas, clean, deutf8, encode, esc, fail, file, h, loadImage, num, range, rgb, sig, size, svgFile, toHex, utf8 } from '../lib.js';
+import { b64, base, bytesOf, canvas, clean, deutf8, encode, esc, fail, file, h, loadImage, num, range, rgb, sig, size, svgFile, toHex, UserError, utf8 } from '../lib.js';
 import { cmyk, contrast, CVD, fromHsl, fromOklch, hsl, hsv, inkOn, oklch, parseColor, seenAs, swatches } from '../color.js';
 import { codeView, cssPreview } from '../views.js';
 import { clampCss } from './developer.js';
@@ -111,10 +111,15 @@ T('svg-tools', 'SVG Tools', 'SVG to PNG, CSS, a data link, or a React component'
 
 /* ---------- font files ---------- */
 const W2 = 'cmap head hhea hmtx maxp name OS/2 post cvt  fpgm glyf loca prep CFF  VORG EBDT EBLC gasp hdmx kern LTSH PCLT VDMX vhea vmtx BASE GDEF GPOS GSUB EBSC JSTF MATH CBDT CBLC COLR CPAL SVG  sbix acnt avar bdat bloc bsln cvar fdsc feat fmtx fvar gvar hsty just lcar mort morx opbd prop trak Zapf Silf Glat Gloc Feat Sill'.match(/.{4} ?/g).map((x) => x.slice(0, 4));
-const inflate = async (b, kind) => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(kind))).arrayBuffer());
-export async function fontTables(b) {
+const DAMAGED = 'This font file is damaged or cut off.';
+// Unpacks exactly as many bytes as the file promises.
+async function inflate(b, max) {
+  const out = new Uint8Array(max), r = new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate')).getReader(); let n = 0;
+  for (;;) { const { done, value } = await r.read(); if (done) return n === max ? out : fail(DAMAGED); if (n + value.length > max) { r.cancel(); fail(DAMAGED); } out.set(value, n); n += value.length; }
+}
+async function fontTables(b) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (o) => String.fromCharCode(...b.subarray(o, o + 4)), sign = tag(0), out = {};
-  if (sign === 'wOFF') { for (let i = 0, n = v.getUint16(12); i < n; i++) { const o = 44 + i * 20, at = v.getUint32(o + 4), c = v.getUint32(o + 8), len = v.getUint32(o + 12), d = b.subarray(at, at + c); out[tag(o)] = c < len ? await inflate(d, 'deflate') : d; } return { kind: 'WOFF', out }; }
+  if (sign === 'wOFF') { let total = 0; for (let i = 0, n = v.getUint16(12); i < n; i++) { const o = 44 + i * 20, at = v.getUint32(o + 4), c = v.getUint32(o + 8), len = v.getUint32(o + 12), d = b.subarray(at, at + c); if ((total += len) > 2 ** 27) fail(DAMAGED); out[tag(o)] = c < len ? await inflate(d, len) : d; } return { kind: 'WOFF', out }; }
   if (sign === 'wOF2') {
     let i = 48; const b128 = () => { let x = 0; for (let k = 0; k < 5; k++) { const c = b[i++]; x = x * 128 + (c & 127); if (!(c & 128)) break; } return x; }, dir = [];
     for (let k = 0, n = v.getUint16(12); k < n; k++) { const f = b[i++]; let t = W2[f & 63]; if ((f & 63) === 63) { t = tag(i); i += 4; } const orig = b128(), ver = f >> 6, moved = t === 'glyf' || t === 'loca' ? ver !== 3 : ver !== 0; dir.push([t, moved ? b128() : orig]); }
@@ -129,21 +134,28 @@ export async function fontTables(b) {
 const view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
 function nameTable(b) {
   const v = view(b), at = v.getUint16(4), out = {};
-  for (let i = 0, n = v.getUint16(2); i < n; i++) { const o = 6 + i * 12, pf = v.getUint16(o), lang = v.getUint16(o + 4), id = v.getUint16(o + 6), s = b.subarray(at + v.getUint16(o + 10), at + v.getUint16(o + 10) + v.getUint16(o + 8)); const t = pf === 1 ? String.fromCharCode(...s) : new TextDecoder('utf-16be').decode(s); if (!out[id] || (pf === 3 && lang === 0x409)) out[id] = t; }
-  return out;
+  for (let i = 0, n = v.getUint16(2); i < n; i++) { const o = 6 + i * 12, pf = v.getUint16(o), lang = v.getUint16(o + 4), id = v.getUint16(o + 6), from = at + v.getUint16(o + 10); if (id < 26 && (!out[id] || (pf === 3 && lang === 0x409))) out[id] = [pf, b.subarray(from, from + v.getUint16(o + 8))]; }
+  return Object.fromEntries(Object.entries(out).map(([id, [pf, s]]) => [id, pf === 1 ? String.fromCharCode(...s) : new TextDecoder('utf-16be').decode(s)]).filter(([, t]) => t));
 }
 function codePoints(b) {
-  const v = view(b), set = new Set(); let best = 0;
+  const v = view(b), set = new Set(); let best = 0, next = 0;
+  // The ranges go up, so none of them has to be walked twice.
+  const add = (from, to) => { for (let c = Math.max(from, next); c <= Math.min(to, 0x10ffff); c++) set.add(c); next = Math.max(next, to + 1); };
   for (let i = 0, n = v.getUint16(2); i < n; i++) { const o = v.getUint32(4 + i * 8 + 4), f = v.getUint16(o); if (f === 12 || (f === 4 && !best)) best = o; }
   if (!best) return set;
-  if (v.getUint16(best) === 12) { for (let i = 0, n = v.getUint32(best + 12); i < n; i++) { const o = best + 16 + i * 12; for (let c = v.getUint32(o), e = v.getUint32(o + 4); c <= e && set.size < 200000; c++) set.add(c); } } else { const n = v.getUint16(best + 6) / 2; for (let i = 0; i < n; i++) for (let c = v.getUint16(best + 16 + n * 2 + i * 2), e = v.getUint16(best + 14 + i * 2); c <= e && c !== 0xffff; c++) set.add(c); }
+  if (v.getUint16(best) === 12) { for (let i = 0, n = v.getUint32(best + 12); i < n; i++) { const o = best + 16 + i * 12; add(v.getUint32(o), v.getUint32(o + 4)); } } else { const n = v.getUint16(best + 6) >> 1; for (let i = 0; i < n; i++) add(v.getUint16(best + 16 + n * 2 + i * 2), v.getUint16(best + 14 + i * 2)); set.delete(0xffff); }
   return set;
 }
-T('font-inspector', 'Font Inspector', 'Name, licence, size and characters of a font file', { f: one('Drop a font', '.ttf,.otf,.woff,.woff2,.ttc'), t: text('Sample', 'The quick brown fox jumps over the lazy dog') }, async (v) => {
-  const b = await bytesOf(v.f), { kind, out } = await fontTables(b), N = out.name ? nameTable(out.name) : {}, os = out['OS/2'] && view(out['OS/2']), head = out.head && view(out.head), cps = out.cmap ? codePoints(out.cmap) : new Set();
+let drawn = null; // the font of the last look, which would stay in the page otherwise
+async function fontFacts(v, b) {
+  const { kind, out } = await fontTables(b), N = out.name ? nameTable(out.name) : {}, os = out['OS/2'] && view(out['OS/2']), head = out.head && view(out.head), cps = out.cmap ? codePoints(out.cmap) : new Set();
   const axes = out.fvar ? (() => { const x = view(out.fvar), s = x.getUint16(4), sz = x.getUint16(10); return range(x.getUint16(8), (i) => { const o = s + i * sz; return `${String.fromCharCode(...out.fvar.subarray(o, o + 4))} ${x.getInt32(o + 4) / 65536} to ${x.getInt32(o + 12) / 65536}`; }).join(', '); })() : '';
   const fam = `inspect-${Date.now()}`; let show = note('The app could not draw this font.');
-  try { const face = await new FontFace(fam, b).load(); document.fonts.add(face); show = h('div', { style: { fontFamily: fam, background: '#fff', color: '#111', padding: '1rem', overflow: 'hidden' } }, [48, 32, 20, 14].map((s) => h('div', { style: { fontSize: `${s}px`, lineHeight: 1.35 } }, v.t)), h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(38px, 1fr))', marginTop: '1rem', fontSize: '22px' } }, [...cps].filter((c) => c > 32 && !(c >= 0xd800 && c < 0xe000)).slice(0, 400).map((c) => h('span', { title: `U+${c.toString(16).toUpperCase().padStart(4, '0')}` }, String.fromCodePoint(c))))); } catch { /* the facts below still help */ }
+  try { const face = await new FontFace(fam, b).load(); if (drawn) document.fonts.delete(drawn); drawn = face; document.fonts.add(face); show = h('div', { style: { fontFamily: fam, background: '#fff', color: '#111', padding: '1rem', overflow: 'hidden' } }, [48, 32, 20, 14].map((s) => h('div', { style: { fontSize: `${s}px`, lineHeight: 1.35 } }, v.t)), h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(38px, 1fr))', marginTop: '1rem', fontSize: '22px' } }, [...cps].filter((c) => c > 32 && !(c >= 0xd800 && c < 0xe000)).slice(0, 400).map((c) => h('span', { title: `U+${c.toString(16).toUpperCase().padStart(4, '0')}` }, String.fromCodePoint(c))))); } catch { /* the facts below still help */ }
   const has = (a, z) => { for (let c = a; c <= z; c++) if (cps.has(c)) return true; return false; }, embed = os ? os.getUint16(8) & 15 : 0;
   return parts({ Name: N[4] ?? N[1] ?? base(v.f.name), Family: N[16] ?? N[1] ?? '–', Style: N[17] ?? N[2] ?? '–', Format: `${kind}, ${size(b.length)}`, Weight: os ? os.getUint16(4) : '–', Characters: num(cps.size), Glyphs: out.maxp ? num(view(out.maxp).getUint16(4)) : '–', 'Units per em': head ? head.getUint16(18) : '–', ...(axes ? { 'Variable, from': axes } : {}), Scripts: [['Latin', 0x41, 0x7a], ['Greek', 0x391, 0x3c9], ['Cyrillic', 0x410, 0x44f], ['Hebrew', 0x5d0, 0x5ea], ['Arabic', 0x627, 0x64a], ['Kana', 0x3042, 0x30f3], ['Han', 0x4e00, 0x4fff], ['Hangul', 0xac00, 0xadff]].filter(([, a, z]) => has(a, z)).map((x) => x[0]).join(', ') || '–', 'Allowed to embed': embed === 2 ? 'no' : embed === 4 ? 'to view and print' : 'yes', Version: N[5] ?? '–', Designer: N[9] ?? '–', Copyright: N[0] ?? '–', Licence: N[13] ?? '–' }, show, rows(Object.entries(out).map(([k, x]) => ({ Table: k, Size: size(x.length) }))));
+}
+T('font-inspector', 'Font Inspector', 'Name, licence, size and characters of a font file', { f: one('Drop a font', '.ttf,.otf,.woff,.woff2,.ttc'), t: text('Sample', 'The quick brown fox jumps over the lazy dog') }, async (v) => {
+  const b = await bytesOf(v.f);
+  try { return await fontFacts(v, b); } catch (e) { if (e instanceof UserError) throw e; return fail(DAMAGED); }
 }, 'ttf otf woff typography');

@@ -96,7 +96,7 @@ T('file-hash', 'File Hash', 'Checksums, and a check against the one you were giv
 }, 'checksum sha256 md5 verify');
 // The lines of a checksum list: "hash  name", "hash *name", "SHA256 (name) = hash", or both anywhere in a line of release notes.
 export const sumLines = (t) => t.split(/\r?\n/).flatMap((line) => {
-  const hash = line.match(/(?<![0-9a-z])[0-9a-f]{64}(?![0-9a-z])/i)?.[0];
+  const hash = line.length < 5000 && line.match(/(?<![0-9a-z])[0-9a-f]{64}(?![0-9a-z])/i)?.[0];
   if (!hash) return [];
   const name = line.match(/^\\?[0-9a-f]{64} [ *](.+)$/i)?.[1] ?? line.match(/^SHA256 \((.+)\) = /i)?.[1] ?? line.replace(hash, '').replace(/\bsha-?256\b/i, '').replace(/^[\s|*`:=–-]+|[\s|*`:=–-]+$/g, '');
   return [{ hash: hash.toLowerCase(), name: name.trim().replace(/\\/g, '/').replace(/^\.\//, '') }];
@@ -121,11 +121,11 @@ T('checksum-check', 'Checksum Check', 'Does a release folder match its SHA256SUM
     let j = null; try { j = JSON.parse(await l.text()); } catch { out.push({ Result: '✗ Wrong', File: l.name, 'Listed in': l.name, 'Should be': 'valid JSON', Is: 'not valid' }); }
     for (const p of Object.values(j?.platforms ?? {})) {
       const name = String(p?.url ?? '').split(/[?#]/)[0].split('/').pop(), f = have.get(dir(l) + name), sig = have.get(`${dir(l)}${name}.sig`), same = !sig || (await sig.text()).trim() === String(p.signature ?? '').trim();
-      if (name) out.push({ Result: !f ? '✗ Missing' : same ? '✓ OK' : '✗ Wrong', File: name, 'Listed in': l.name, 'Should be': sig ? `signature as in ${sig.name}` : 'in the folder', Is: !f ? '' : same ? 'the same' : 'another signature' });
+      if (name) out.push({ Result: !f ? '✗ Missing' : same ? '– Not checked' : '✗ Wrong', File: name, 'Listed in': l.name, 'Should be': sig ? `signature as in ${sig.name}` : 'in the folder', Is: !f ? '' : !same ? 'another signature' : sig ? 'the same signature text. If it fits the file was not checked.' : 'there' });
     }
   }
   const n = (k) => out.filter((x) => x.Result.endsWith(k)).length, wrong = n('Wrong') + n('Missing'), extra = v.f.filter((f) => !hashes.has(f) && !lists.includes(f));
-  return parts(wrong ? bad(`✗ ${num(wrong)} of ${num(out.length)} entries do not match.`) : note('✓ Everything matches.'), { OK: num(n('OK')), Wrong: num(n('Wrong')), Missing: num(n('Missing')), 'Not in the list': num(extra.length) }, rows([...out.sort((a, b) => a.Result.endsWith('OK') - b.Result.endsWith('OK')), ...extra.map((f) => ({ Result: 'Not in the list', File: where(f).slice(top.length), 'Listed in': '–', 'Should be': '', Is: '' }))]));
+  return parts(wrong ? bad(`✗ ${num(wrong)} of ${num(out.length)} entries do not match.`) : note('✓ Everything in the list matches.'), { OK: num(n('OK')), Wrong: num(n('Wrong')), Missing: num(n('Missing')), 'Not in the list': num(extra.length) }, rows([...out.sort((a, b) => a.Result.endsWith('OK') - b.Result.endsWith('OK')), ...extra.map((f) => ({ Result: 'Not in the list', File: where(f).slice(top.length), 'Listed in': '–', 'Should be': '', Is: '' }))]));
 }, 'sha256sums verify release latest.json', { go: 'Check' });
 export const hexDump = (b, from = 0) => { const out = []; for (let i = 0; i < b.length; i += 16) { const r = b.subarray(i, i + 16); out.push(`${(from + i).toString(16).padStart(8, '0')}  ${hex(r).replace(/../g, '$& ').padEnd(48)} ${[...r].map((c) => (c > 31 && c < 127 ? String.fromCharCode(c) : '.')).join('')}`); } return out.join('\n'); };
 T('file-inspector', 'File Inspector', 'Type, size, dates, checksums and first bytes', { f: one('Drop any file', '*') }, async (v) => {
