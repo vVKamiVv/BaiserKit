@@ -1,4 +1,4 @@
-// npm run build: writes the licences of everything that ships inside the app next to BaiserKit.exe, and puts kit.cmd there.
+// npm run build: writes the licences of everything that ships inside the app next to BaiserKit.exe, and puts kit.cmd and BaiserKit's own licence there.
 // Electron and Chromium bring their own files (LICENSE and LICENSES.chromium.html).
 const { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
@@ -31,4 +31,5 @@ parts.push(`LAME (inside @mediabunny/mp3-encoder)\nLGPL-2.0\nhttps://lame.source
   `Meiki text models\nLGPL-3.0\n\n${text('src', 'models', 'README.txt')}\n\n${text('node_modules', 'heic-to', 'LICENSE').replace(/^[^]*?(?= *GNU LESSER)/, '')}\n\n${own('gpl-3.0.txt')}`);
 writeFileSync(out, parts.join(`\n\n${'='.repeat(100)}\n\n`).replace(/\r?\n/g, '\r\n'));
 copyFileSync(path.join(__dirname, 'kit.cmd'), path.join(path.dirname(out), 'kit.cmd'));
+copyFileSync(path.join(root, 'LICENSE'), path.join(path.dirname(out), 'BaiserKit-LICENSE.txt')); // LICENSE there is Electron's
 console.log(`${parts.length - 1} licences written to ${out}`);

@@ -1,0 +1,45 @@
+name: Bug report
+description: A tool gives a wrong result, shows an error, or crashes.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **don't attach private files**. A small file you made for the report is best.
+  - type: input
+    id: tool
+    attributes:
+      label: Tool
+      description: The name at the top of its page.
+      placeholder: Image Converter
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead. If there was an error message, copy it here.
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: The file
+      description: If it only happens with some files, say what kind of file, how large, and which program made it.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Right-click BaiserKit.exe, choose Properties, then Details.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true

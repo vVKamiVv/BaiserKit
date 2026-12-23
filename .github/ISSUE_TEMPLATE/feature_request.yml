@@ -1,0 +1,20 @@
+name: Idea
+description: Suggest a new tool, or something a tool should do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        BaiserKit never goes online, so a tool that needs the internet can't be added.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What you would like to do, and with what kind of file.
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Tool
+      description: If it's about a tool that is already there, its name.

@@ -1,0 +1,160 @@
+<h1 align="center">ベーゼ BaiserKit</h1>
+
+<p align="center"><b>583 tools for your files in one Windows app that never goes online.</b></p>
+
+<p align="center">
+  <img alt="Tools: 583" src="https://img.shields.io/badge/tools-583-e5c07b?style=flat-square&labelColor=0b0e1a">
+  <img alt="System: Windows" src="https://img.shields.io/badge/system-Windows-d92b6b?style=flat-square&labelColor=0b0e1a">
+  <img alt="Network: off" src="https://img.shields.io/badge/network-off-e5c07b?style=flat-square&labelColor=0b0e1a">
+  <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-d92b6b?style=flat-square&labelColor=0b0e1a">
+</p>
+
+<p align="center">
+  <img src="docs/home.webp" alt="The home page of BaiserKit: a place to drop a file, tools to start with, and the list of categories" width="100%">
+</p>
+
+BaiserKit converts, edits, checks and repairs files: pictures, PDFs, tables, code, text, sound and video. Everything
+runs on your own PC. There is no account and no advertising. The app blocks all of its own internet connections, so it
+can't send your files anywhere.
+
+## What it does
+
+- **Starts from your file.** Drop a file on the home page, and BaiserKit shows tools that can open it.
+- **Finds the tool.** Press **Ctrl+K** and type what you want to do.
+- **Passes results on.** Click **Use in…** under a result and choose another tool. The result opens there, and you don't
+  have to save it first.
+- **Repeats work for you.** In the tool **Recipes**, you put several tools in a row. BaiserKit then runs them over many
+  files or a whole folder. The results are new files, and your own files stay as they are.
+- **Opens from Windows.** Click **Add to the right-click menu** at the bottom of the home page. After that, you can
+  right-click a file or folder in Windows, choose **Open in BaiserKit** and pick a tool. Windows 11 shows the entry under
+  **Show more options**.
+- **Runs typed commands.** Most tools also work without the window, for example in a script. See
+  [Command line](#command-line).
+- **Has two looks.** Nocturne is dark and Paper is light. The **THEME** button at the top switches between them.
+
+## The tools
+
+| Category | Tools | Some of them |
+|---|---|---|
+| **Images** | 102 | Photo Editor, Image Converter, Image Compressor, Remove Background, Text from Pictures, 3D Model Viewer |
+| **PDF** | 63 | PDF Editor, Merge PDFs, Split PDF, Sign PDF, Redact PDF, Compress PDF, Word to PDF |
+| **Data** | 38 | CSV Studio, JSON Studio, CSV Chart, CSV to JSON, YAML ⇄ JSON |
+| **Developer** | 87 | Regex Tester, Hash Generator, SQL Formatter, Hex Viewer, Frame Time Report |
+| **Text** | 63 | Word Counter, Case Converter, Markdown Editor, Text Diff, Translation Check |
+| **Design** | 25 | Color Converter, Palette Generator, Contrast Checker, SVG Optimizer, Font Inspector |
+| **Files** | 30 | Recipes, Archive Browser, Batch Rename, Duplicate Files, Folder Compare, Make Patch |
+| **Utilities** | 78 | Unit Converter, Scientific Calculator, Time Zone Converter, QR Code Generator, Timer |
+| **Business** | 23 | Invoice Generator, Expense Report, Profit Margin, Salary Calculator |
+| **Social** | 17 | Social Image Maker, YouTube Thumbnail Image, Social Character Counter, Thread Splitter |
+| **Security** | 19 | Password Generator, Encrypt File, TOTP Generator, EXIF Remover |
+| **Media** | 38 | Audio Trimmer, Video Converter, Compress Video, Screen Recorder, Loop Finder, Burn In Subtitles |
+
+Some tools are made for people who translate, mod or port games:
+
+- **Text from Pictures** reads the words in pictures and scanned PDFs. **Read Screen Text** reads them in an open window
+  or on the screen. Both can read English and Japanese.
+- **Translation Check** finds missing lines, lost tags such as `{name}`, and leftover Japanese in a translation.
+- **Texture Viewer** opens game textures and saves them as PNG: DDS and TGA files, and raw pixels, also from PSP and 3DS
+  games.
+- **Loop Finder** finds where game music starts over, and can save a copy of the file with those points in it.
+- **Make Patch** saves only what changed between two files, as a small xdelta patch. **Apply Patch** uses such a patch to
+  turn the original file into the changed one.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Text from Pictures, with three lines of Japanese read from a picture](docs/text-from-pictures.webp) | ![Loop Finder, with the loop marked in the sound wave](docs/loop-finder.webp) |
+| ![3D Model Viewer, showing a box with a ball on top](docs/model-viewer.webp) | ![Frame Time Report in the light theme, comparing two runs](docs/frame-time-report.webp) |
+
+## Get it
+
+There is no finished download yet, so you build the app yourself. You need 64-bit Windows 10 or 11. Install
+[Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22.12 or newer first.
+
+1. Open the Start menu, type `cmd` and press Enter. A window for typing commands opens, the Command Prompt.
+2. Type these commands, and press Enter after each one. They download BaiserKit and the libraries it uses, then build
+   the app:
+
+   ```
+   git clone https://github.com/vVKamiVv/BaiserKit.git
+   cd BaiserKit
+   npm ci
+   npm run build
+   ```
+
+3. Your user folder now has a new folder, `BaiserKit`. In it, open `dist\BaiserKit-win32-x64` and start
+   **BaiserKit.exe**.
+
+The folder `BaiserKit-win32-x64` takes about 480 MB, because the app brings its own browser engine. You can move the
+whole folder anywhere. If you use the entry in the right-click menu, add it again after moving, because it points to the
+old place.
+
+BaiserKit keeps your favourites, recipes and settings in another folder, `%APPDATA%\BaiserKit`, so they stay when you
+move or rebuild the app.
+
+## Command line
+
+The file `kit.cmd`, next to `BaiserKit.exe`, runs tools from typed commands. Open that folder in File Explorer, click the
+address bar, type `cmd` and press Enter. Then type a command, for example:
+
+```
+.\kit list subtitle
+.\kit help jpg-to-webp
+.\kit run jpg-to-webp C:\Photos -o C:\Small
+```
+
+The first command lists the tools for subtitles. The second shows the options of one tool. The third turns every JPG in
+`C:\Photos` and its subfolders into a WebP file in `C:\Small`. `.\kit` alone explains all commands. Tools with their own
+screen, such as the Photo Editor, have no command.
+
+## Good to know
+
+- **Word to PDF** comes close to the original, but isn't identical. It leaves out charts and SmartArt, and replaces fonts
+  that your PC doesn't have.
+- **PowerPoint to PDF** leaves out charts, SmartArt and animations. It draws less common shapes as rectangles.
+- **Edit text** in the PDF Editor covers the old words and writes new ones on top, so the old words are still in the
+  file. To really remove something, use **Redact PDF**. It turns each page with a black box into a picture, so you can no
+  longer select the text on that page.
+- **Making an MP4 video** needs an H.264 video encoder on your PC. Without one, BaiserKit saves a WebM video instead and
+  tells you.
+- **Japanese text** in pictures is read in rows from left to right. Text in columns from top to bottom is left out.
+
+## For developers
+
+After `npm ci`, `npm start` runs the app without building it. `npm test` opens every tool with sample files
+and compares results with known answers. It takes about a minute.
+
+<details>
+<summary><b>Where things are</b></summary>
+
+| Place | What it holds |
+|---|---|
+| `main.js`, `preload.cjs` | The window, and the rules that block the network |
+| `cli.js`, `disk.js` | The command line, and files handed to the app |
+| `src/app.js`, `src/form.js` | Home page, search and favourites, and the form that most tools use |
+| `src/tools/` | The tools, one file for each category or subject |
+| `src/studios/` | Tools with a screen of their own |
+| `test/` | The tests, and the list of all tools |
+| `build/` | The icon, `kit.cmd` and the licence texts that ship with the app |
+
+</details>
+
+What changed is in the [changelog](CHANGELOG.md).
+
+## Credits
+
+The idea for the app, and much of its list of tools, comes from the website [Jellykit](https://jellykit.site/).
+BaiserKit has its own code, texts and design, and isn't connected with Jellykit.
+
+It is built with [Electron](https://www.electronjs.org), [PDF.js](https://mozilla.github.io/pdf.js/),
+[pdf-lib](https://github.com/cantoo-scribe/pdf-lib), [Mediabunny](https://mediabunny.dev),
+[three.js](https://threejs.org), [7-Zip](https://www.7-zip.org), [Tesseract](https://github.com/tesseract-ocr/tesseract),
+the Meiki text models by [rtr46](https://huggingface.co/rtr46) and other open source work. The file
+`THIRD-PARTY-LICENCES.txt`, next to `BaiserKit.exe`, lists the libraries, fonts and text models in the app with their
+licences.
+
+## Licence
+
+BaiserKit's own code is under the [MIT licence](LICENSE). The libraries, fonts and text models in it keep their own
+licences.
