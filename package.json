@@ -2,7 +2,7 @@
   "name": "baiserkit",
   "productName": "BaiserKit",
   "version": "0.1.0",
-  "description": "553 offline tools for images, PDFs, data, code, text and media",
+  "description": "568 offline tools for images, PDFs, data, code, text and media",
   "private": true,
   "main": "main.js",
   "scripts": {

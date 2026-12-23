@@ -208,6 +208,60 @@
   await says('Checksum list with every kind of fault', 'checksum-check', { f: [...release, put('rel/SHA256SUMS.txt', `${abcSum}  a.exe\r\n${nil} *b.zip\r\n${abcSum}  gone.zip\r\n`)] }, '3 of 5', '"OK":"2","Wrong":"1","Missing":"2","Not in the list":"3"');
   await says('Checksums in release notes', 'checksum-check', { f: release.slice(0, 1), sums: `| File | SHA-256 |\n|---|---|\n| \`a.exe\` | \`${abcSum.toUpperCase()}\` |` }, '✓ Everything matches');
 
+  /* ---------- workbench, project and Japanese text ---------- */
+  const raw = (...x) => Uint8Array.from(x), sj = raw(0x93, 0xfa, 0x96, 0x7b), bin = L.file(raw(0, 0, 0xd2, 4, 0, 0, 1, 0, 0, 4, 0xd2, 9, 0, 0, 0xc0, 0x3f, ...sj), 'a.bin');
+  await says('A number in both byte orders', 'byte-search', { f: [bin], q: '1234' }, '"In decimal":"2"', '"In decimal":"7"', '2 places');
+  await says('A decimal in a file', 'byte-search', { f: [bin], q: '1.501', width: 'f', near: 0.01 }, '"In decimal":"12"', '1 place in');
+  await says('Shift-JIS text in a file, with an address', 'byte-search', { f: [bin], kind: 'text', q: '日本', base: '0x1000' }, '0x00001010', 'Shift-JIS');
+  await says('Hex with a gap', 'byte-search', { f: [bin], kind: 'hex', q: 'd2 04 ?? ?? 01' }, '"In decimal":"2"', '1 place in');
+  await is('A pattern across two pieces', import('/bytes.js').then(async (B) => { const big = new Uint8Array(100), at = []; big.set([7, 8, 9], 49); await B.pieces(L.file(big, 'x'), { signal: {}, progress() {} }, (b, from, own) => { B.seek(b, own, [7, 8, 9], (i) => at.push(from + i)); }, { over: 16, piece: 50 }); return at.join(); }), '49');
+  const index = L.file(new Blob([raw(9, 9), ...[['a.bin', 16, 5], ['日本.txt', 4096, 70000]].flatMap(([n, o, s]) => { const b = new Uint8Array(24), d = new DataView(b.buffer); b.set(n === 'a.bin' ? L.utf8(n) : [...sj, ...L.utf8('.txt')]); d.setUint32(16, o, true); d.setUint32(20, s, false); return b; })]), 'index.arc');
+  await says('An archive index as a table', 'binary-table', { f: index, start: '2', n: 0, cols: 'name sjis[16]\noffset x32\nsize u32 be' }, '"name":"日本.txt","offset":"0x00001000","size":"70000"', '"Rows":"2"');
+  await says('Rows that hold a value', 'binary-table', { f: index, start: '2', n: 0, cols: 'name sjis[16]\noffset x32\nsize u32 be', q: '4096' }, '"Rows":"1 of 2"');
+  await says('Bits as a float, and swapped', 'number-bits', { x: '0x3f800000' }, '"Read as":"Float","As it is":"1"', '"Read as":"Unsigned","As it is":"1065353216","Bytes swapped":"32831","16-bit halves swapped":"16256"');
+  await says('A decimal as bits', 'number-bits', { x: '-1.5' }, '0xbfc00000', '0xbff8000000000000', '0xfffe8000');
+  await says('Fields of two registers', 'bit-fields', { x: '0x00012c85\n0x00012c05', f: 'enable 0\nmode 1 3\nsize 15:8' }, '"Field":"size","Bits":"15:8","Value 1":"44 (0x2c)","Value 2":"44 (0x2c)","Same":"✓"', '(set, but not named)');
+  await is('A part of a file', call('byte-cutter', { f: bin, from: '0x10', n: '4' }).then(async (r) => (await L.bytesOf(filesOf(r)[0])).join()), sj.join());
+  await refuses('A part past the end', () => call('byte-cutter', { f: bin, from: '18', n: '4' }));
+  await is('C array and back', call('c-array', { f: bin }).then(async (r) => call('c-array', { mode: 'from', s: flat(r)[0] })).then(async (r) => (await L.bytesOf(filesOf(r)[0])).join()), (await L.bytesOf(bin)).join());
+  await says('Bytes that were put in', 'file-compare', { a: L.file(L.utf8(`${'abcdefgh'.repeat(20)}the end of the file`), 'a'), b: L.file(new Blob([L.utf8('abcdefgh'.repeat(20)), raw(0, 1, 2), L.utf8('the end of the file')]), 'b') }, '"Length":"0"', '"Length there":"3"');
+
+  const change = '<<<<\nversion = "1"\nname\n====\nversion = "2"\nname\n>>>>\n<<<< 2\nx\n====\nyy\n>>>>';
+  const swap = (f, s = change) => call('safe-replace', { f, s }).then(async (r) => (await Promise.all(filesOf(r).map(async (x) => `${x.path}=${L.hex(await L.bytesOf(x))}`))).join() || words(r));
+  await is('Replaced with the same line ends and encoding', swap([put('p/a.toml', 'version = "1"\r\nname\r\n'), put('p/b.txt', new Blob([raw(0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x82, 0xcc), 'x x'])), put('p/c.txt', 'none')]), `p/a.toml=${L.hex(L.utf8('version = "2"\r\nname\r\n'))},p/b.txt=93fa967b8cea82cc${L.hex(L.utf8('yy yy'))}`);
+  await is('One text too few changes nothing', swap([put('p/a.toml', 'version = "1"\nname x')]).then((s) => /Nothing was changed.*1 times instead of 2/s.test(s)), true);
+  await is('Changes that overlap', swap([put('a', 'abc')], '<<<<\nab\n====\n1\n>>>>\n<<<<\nbc\n====\n2\n>>>>').then((s) => /overlaps change 1/.test(s)), true);
+  await refuses('A change without an end', () => swap([put('a', 'abc')], '<<<<\nab\n====\n1'));
+  const project = [put('p/.gitignore', '*.log\n!keep.log\n/out/\n'), put('p/x.log', 'Zebra'), put('p/keep.log', 'fine\n'), put('p/out/y.txt', 'Zebra'), put('p/docs/guide.md', '# Guide\n\n## ⚙️ Set up it!\n'), put('p/README.md', `[a](docs/guide.md#️-set-up-it) [b](docs/guide.md#gone) [c](docs/Guide.md) [d](no.md) \`[e](code.md)\`\r\n${'word '.repeat(30)}\nC:\\Users\\peter\\x zebras zebra\n| ${'cell '.repeat(40)}|\n`), put('p/a.exe', new Blob([raw(0, 1, 0, 2), 'D:\\src\\a.pdb', raw(0, 0), ...[...'Zebra'].map((c) => raw(c.charCodeAt(0), 0)), raw(0, 0, 0)]))];
+  await says('Project check', 'project-check', { f: project, words: 'Zebra' }, '✗ 10 problems', '"Left out":"2"', 'docs/guide.md#gone has no heading', 'docs/Guide.md is written guide.md', 'no.md leads to no file', 'Mixed line endings: 3 LF and 1 CRLF', '"Line":"2","Problem":"150 characters"', 'C:\\\\Users\\\\peter', '"Your word 1, inside a longer word"', 'a.pdb', 'Your word 1: 1 × on its own, 0 ×');
+  await says('A clean project', 'project-check', { f: [put('p/README.md', '# Fine\n\n[Fine](#fine)\n')] }, '✓ No problems found');
+  const log = '# Changelog\n\n## [Unreleased]\n\n- z\n\n## [1.3.0] - 2026-05-02\n\n### Added\n\n- See [guide]\n\n```md\n## 0.0.1\n```\n\n## v1.2.0 (2026-04-11)\n\n- First\n\n[guide]: https://example.org/g\n[1.3.0]: https://example.org/t\n';
+  await is('The newest version of a changelog', call('changelog-section', { s: log }).then((r) => flat(r).find((x) => typeof x === 'string')), '### Added\n\n- See [guide]\n\n```md\n## 0.0.1\n```\n\n[guide]: https://example.org/g');
+  await says('An older version of a changelog', 'changelog-section', { s: log, v: 'v1.2.0' }, '"Date":"2026-04-11"', '- First');
+  await refuses('A version that is not there', () => call('changelog-section', { s: log, v: '1.4.0' }));
+  await says('Version and signer of an APK', 'program-inspector', { f: await sample('apk') }, 'org.example.kit', '"Version":"1.3.0"', '"Version code":"7"', 'arm64-v8a', '"Signature kinds":"v1"', 'Test Signer, Test Works, DE', '2026-01-01 to 2056-01-01', 'B1:6F:AA:C0:A1:C3:F0:ED', 'android.permission.CAMERA');
+  await refuses('A cut-off program', () => call('program-inspector', { f: L.file(new Blob([raw(0x4d, 0x5a), new Uint8Array(58), raw(64, 0, 0, 0), 'PE', raw(0, 0), new Uint8Array(40)]), 'x.exe') }));
+  await says('Checksum list for a folder', 'file-hash', { f: [put('rel/sub/a.txt', 'abc'), put('rel/b.txt', 'abc'), put('rel/SHA256SUMS.txt', 'old')] }, `${abcSum}  sub/a.txt\n${abcSum}  b.txt`, 'Left out');
+
+  const good = '日本語のテキスト。「テスト」です', wrong = (bytes, as) => new TextDecoder(as).decode(bytes), { encode: enc } = await import('/bytes.js');
+  for (const [name, s, want] of [['UTF-8 read as Western', wrong(L.utf8('日本語です'), 'windows-1252'), '日本語です'], ['Shift-JIS read as Western', wrong(enc('日本語です', 'shift_jis').bytes, 'windows-1252'), '日本語です'], ['Shift-JIS read as Chinese', wrong(enc(good, 'shift_jis').bytes, 'gbk'), good], ['Garbled two times', wrong(L.utf8(wrong(L.utf8('Café – naïve “quote”'), 'windows-1252')), 'windows-1252'), 'Café – naïve “quote”']]) await is(name, call('garbled-text', { s }).then((r) => flat(r)[0]), want);
+  await says('Good text is left alone', 'garbled-text', { s: good }, 'doesn\'t look garbled');
+  await is('Garbled names in a folder', call('garbled-names', { f: [put('g/ô·û{îΩ/âZü[âu.txt', 'x'), put('g/Über.txt', 'x')] }).then((r) => filesOf(r).map((f) => f.path).join()), 'g/日本語/セーブ.txt');
+  const convert = (v) => call('text-encoding', v).then(async (r) => (await Promise.all(filesOf(r).map(async (x) => `${x.path}=${L.hex(await L.bytesOf(x))}`))).join());
+  await is('Shift-JIS to UTF-8 with other line ends', convert({ f: [put('c/a.txt', enc(`${good}\n`, 'shift_jis').bytes), put('c/b.txt', `${good}\r\n`), put('c/x.bin', raw(0, 1, 2, 255))], ends: 'crlf' }), `c/a.txt=${L.hex(L.utf8(`${good}\r\n`))}`);
+  await is('Letters that do not fit are refused', call('text-encoding', { f: [put('c/a.txt', 'Tea ☕')], to: 'shift_jis' }).then((r) => `${filesOf(r).length} ${/Shift-JIS has no ☕/.test(words(r))}`), '0 true');
+  await says('What Shift-JIS lacks', 'shift-jis-check', { s: '日本〜\ncafé' }, '"Letter":"〜","Code":"U+301C","Times":"1","Lines":"1","Instead":"～"', '日本～\ncafe');
+  await is('Half width to full width', call('kana-width', { s: 'ｶﾞｲﾄﾞ　Ｖｏｌ．１ ﾊﾟ｡①' }).then((r) => r.value), 'ガイド Vol.1 パ。①');
+  await is('Full width to half width', call('kana-width', { s: 'ガイド Vol.1 ヴ。漢', kana: 'half', latin: 'full' }).then((r) => r.value), 'ｶﾞｲﾄﾞ　Ｖｏｌ．１　ｳﾞ｡漢');
+
+  // In the window: a press right after a change must not be lost, and a file that is not needed must not be asked for.
+  const main = document.getElementById('main'), shown = () => main.querySelector('section.out > .out').innerText;
+  location.hash = '#/safe-replace'; await T.wait(400); T.give(main.querySelector('form .drop input[type=file]'), [L.file('version = "1.2.0"', 'a.toml')]); await T.wait(400);
+  const changes = main.querySelector('form textarea'); changes.value = '<<<<\nversion\n====\nrelease\n>>>>'; changes.dispatchEvent(new Event('input')); main.querySelector('form button[type=submit]').click(); await T.wait(900);
+  add('A press right after a change', /1 place changed/.test(shown()), shown());
+  location.hash = '#/c-array'; await T.wait(400); const way = main.querySelector('form select'); way.value = 'from'; way.dispatchEvent(new Event('change')); await T.wait(700);
+  add('C array to text without a file', /^Hello!$/m.test(shown()), shown());
+
   await T.open('pdf-viewer'); add('The PDF viewer starts on the first page', document.querySelector('.reader').scrollTop < 20, document.querySelector('.reader').scrollTop);
 
   return out;

@@ -288,6 +288,9 @@ grid-calculator
 golden-ratio
 number-base-converter
 # text
+garbled-text
+shift-jis-check
+kana-width
 markdown-editor
 markdown-preview
 text-cleaner
@@ -374,6 +377,18 @@ color-blindness-simulator
 aspect-ratio
 dpi-calculator
 # files
+byte-search
+binary-table
+number-bits
+bit-fields
+byte-cutter
+c-array
+safe-replace
+project-check
+changelog-section
+program-inspector
+garbled-names
+text-encoding
 file-inspector
 zip-tool
 zip-create

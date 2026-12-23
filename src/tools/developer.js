@@ -1,4 +1,5 @@
 import { area, check, code, color, group, note, numb, one, parts, pick, rows, slide, stamp, text } from '../registry.js';
+import { at as address, BASE, hexPattern, offset, pieces, place, seek } from '../bytes.js';
 import { allHashes } from '../hash.js';
 import { b64, b64url, bytesOf, canvas, clamp, copy, dataUrl, deutf8, encode, fail, file, h, hex, num, range, reEscape, regex, secure, size, umd, unb64, unhex, utf8 } from '../lib.js';
 import { mock, SCHEMA, TYPE_HINT } from '../mock.js';
@@ -517,17 +518,18 @@ T('code-to-image', 'Code to Image', 'A picture of your code, with colours', "// 
   lines.forEach((l, i) => { const y = v.pad + bar + lh * (i + 0.5); let x = v.pad + 28; if (v.nums) { g.fillStyle = col.com; g.fillText(String(i + 1).padStart(String(lines.length).length), x, y); x += gut; } for (const [t, cc] of l) { g.fillStyle = cc; g.fillText(t, x, y); x += g.measureText(t).width; } });
   return parts(await encode(c, 'png', 100, 'code'), note(`Language: ${lang ?? 'plain text'}`));
 }, { lang: pick('Language', [['auto', 'Guess'], ...'javascript typescript python java csharp cpp c go rust php ruby swift kotlin sql css xml json yaml bash markdown'.split(' ').map((x) => [x, x])]), skin: pick('Colours', Object.keys(SKIN)), size: slide('Text size', 16, 10, 28), pad: slide('Space around', 48, 0, 120, 4), a: color('Background from', '#d92b6b'), b: color('Background to', '#1b2145'), bar: check('Window buttons', true), nums: check('Line numbers') }, { tags: 'screenshot snippet' });
-tool('hex-viewer', 'Hex Viewer', 'Look at the raw bytes of any file', { file: one('Drop any file', '*'), at: numb('Start at byte', 0, { min: 0 }), n: pick('Show', [['512', '512 bytes'], ['4096', '4 KB'], ['65536', '64 KB']], '4096'), find: text('Find text or hex such as 0x89504e47', '') }, async (v) => {
-  let at = Math.max(0, Math.floor(v.at || 0)), msg = null;
+tool('hex-viewer', 'Hex Viewer', 'Look at the raw bytes of a file of any size', { file: one('Drop any file', '*'), at: text('Start at', '0', { hint: 'As 4096 or 0x1000.' }), n: pick('Show', [['512', '512 bytes'], ['4096', '4 KB'], ['65536', '64 KB']], '4096'), find: text('Find text or hex such as 0x89504e47', ''), base: BASE }, async (v, ctx) => {
+  const base = offset(v.base, 'an address'); let at = place(v.at, base), msg = null;
   if (v.find) {
-    const all = await bytesOf(v.file), pat = /^0x/i.test(v.find) ? unhex(v.find) : utf8(v.find);
+    const pat = /^0x/i.test(v.find) ? hexPattern(v.find) : [...utf8(v.find)];
     let hit = -1;
-    outer: for (let i = at; i <= all.length - pat.length; i++) { for (let j = 0; j < pat.length; j++) if (all[i + j] !== pat[j]) continue outer; hit = i; break; }
-    msg = note(hit < 0 ? 'Not found after that position.' : `Found at byte ${num(hit)} (0x${hit.toString(16)})`);
+    await pieces(v.file, ctx, (b, from, own) => { seek(b, own, pat, (i) => { hit = from + i; return false; }); return hit < 0; }, { from: at, over: pat.length });
+    if (ctx.signal.aborted) return null;
+    msg = note(hit < 0 ? 'Not found after that position.' : `Found at ${address(base + hit)}`);
     if (hit >= 0) at = hit - (hit % 16);
   }
   const b = new Uint8Array(await v.file.slice(at, at + +v.n).arrayBuffer());
-  const lines = range(Math.ceil(b.length / 16), (r) => { const row = b.subarray(r * 16, r * 16 + 16); return `${(at + r * 16).toString(16).padStart(8, '0')}  ${Array.from(row, (x) => x.toString(16).padStart(2, '0')).join(' ').padEnd(47)}  ${Array.from(row, (x) => (x > 31 && x < 127 ? String.fromCharCode(x) : '.')).join('')}`; });
+  const lines = range(Math.ceil(b.length / 16), (r) => { const row = b.subarray(r * 16, r * 16 + 16); return `${(base + at + r * 16).toString(16).padStart(8, '0')}  ${Array.from(row, (x) => x.toString(16).padStart(2, '0')).join(' ').padEnd(47)}  ${Array.from(row, (x) => (x > 31 && x < 127 ? String.fromCharCode(x) : '.')).join('')}`; });
   return parts(note(`${v.file.name}: ${num(v.file.size)} bytes`), msg, code(lines.join('\n') || 'No bytes there.', 'hex.txt'));
 }, { layout: 'stack' });
 

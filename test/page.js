@@ -65,11 +65,23 @@
     md: async () => L.file('# Title\n\nSome *text* and a list:\n\n- one\n- two\n', 'readme.md'),
     csv: async () => L.file('name,qty\nTea,2\nInk,5\n', 'table.csv'),
     json: async () => L.file('[{"a":1,"b":"x"},{"a":2,"b":"y"}]', 'data.json'),
+    toml: async () => L.file('version = "1.2.0"\n', 'app.toml'),
+    garbled: async () => L.file('x', 'ô·û{îΩ.txt'),
     zip: async () => L.zip([await sample('txt'), await sample('png')], 'pack.zip'),
     sums: async () => L.file(`${await (await import('/hash.js')).sha(await L.bytesOf(await sample('txt')), 256)}  notes.txt\n`, 'SHA256SUMS.txt'),
     qr: async () => filesOf(await call('qr-generator', { t: 'https://example.org/hello' })).find((f) => f.type === 'image/png'),
     font: async () => L.file(await (await fetch('/fonts/kanji.woff2')).blob(), 'kanji.woff2'),
     sealed: async () => { const r = await call('encrypt-file', { f: [await sample('txt')], pw: 'pw', pw2: 'pw' }); return r.list.flat().find((x) => x instanceof File); },
+    // An Android app with a packed manifest and a signature, but no code. The certificate was made for this test only.
+    async apk() {
+      const u16 = (...l) => l.flatMap((x) => [x & 255, x >> 8]), u32 = (...l) => l.flatMap((x) => [x & 255, (x >> 8) & 255, (x >> 16) & 255, x >>> 24]), chunk = (type, head, body) => [...u16(type, 8 + head.length), ...u32(8 + head.length + body.length), ...head, ...body];
+      const words = ['versionCode', 'versionName', 'name', 'package', 'manifest', 'uses-permission', '1.3.0', 'org.example.kit', 'android.permission.CAMERA'], texts = words.map((w) => [...u16(w.length, ...[...w].map((c) => c.charCodeAt(0))), 0, 0]);
+      const element = (name, attrs) => chunk(0x102, u32(1, 0xffffffff), [...u32(0xffffffff, name), ...u16(20, 20, attrs.length, 0, 0, 0), ...attrs.flatMap(([key, type, x]) => [...u32(0xffffffff, key, 0xffffffff), 8, 0, 0, type, ...u32(x)])]);
+      const pool = chunk(1, u32(words.length, 0, 0, 28 + words.length * 4, 0), [...u32(...texts.map((_, i) => texts.slice(0, i).flat().length)), ...texts.flat()]);
+      const xml = chunk(3, [], [...pool, ...chunk(0x180, [], u32(0x0101021b, 0x0101021c, 0x01010003)), ...element(4, [[0, 0x10, 7], [1, 3, 6], [3, 3, 7]]), ...element(5, [[2, 3, 8]])]);
+      const { zipSync } = await import('fflate');
+      return L.file(zipSync({ 'AndroidManifest.xml': Uint8Array.from(xml), 'classes.dex': L.utf8('dex\n035'), 'lib/arm64-v8a/libkit.so': L.utf8('ELF'), 'META-INF/CERT.RSA': Uint8Array.from(atob('MIICvwYJKoZIhvcNAQcCoIICsDCCAqwCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBoIIBzDCCAcgwggFtoAMCAQICFFGGtpLLt0RM9jrV2MsmKRvDTBR6MAoGCCqGSM49BAMCMDgxCzAJBgNVBAYTAkRFMRMwEQYDVQQKDApUZXN0IFdvcmtzMRQwEgYDVQQDDAtUZXN0IFNpZ25lcjAgFw0yNjAxMDEwMDAwMDBaGA8yMDU2MDEwMTAwMDAwMFowODELMAkGA1UEBhMCREUxEzARBgNVBAoMClRlc3QgV29ya3MxFDASBgNVBAMMC1Rlc3QgU2lnbmVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEebUVmFdvOLjupeeO2ixTcKKSvXusNw+ABk3jZIZ8DAj39BP3j0s7eyPgxIvf5rgtzVluDtntqcDb89+iq4dg+qNTMFEwHQYDVR0OBBYEFJ/eiKKMux6NRiIiDxL+7yfBBDJ5MB8GA1UdIwQYMBaAFJ/eiKKMux6NRiIiDxL+7yfBBDJ5MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAJQC1qz0Nco9Mjixgu1MIkTz2fG5yRxL+yKVp5vsFAlgAiEArlIjyuLypH2oO+0v/QNFk05W1DXHLbTF0CoPwMu7wLkxgbowgbcCAQEwUDA4MQswCQYDVQQGEwJERTETMBEGA1UECgwKVGVzdCBXb3JrczEUMBIGA1UEAwwLVGVzdCBTaWduZXICFFGGtpLLt0RM9jrV2MsmKRvDTBR6MAsGCWCGSAFlAwQCATAKBggqhkjOPQQDAgRHMEUCICsebOi7pt1LTqOrMtcmNZ3MytGaPuvvcH5YXZ1w57qPAiEA6URA87v5k501nHaov4BcuPaZLAbyqge4y0Mdh88O93k='), (c) => c.charCodeAt(0)) }), 'kit.apk');
+    },
     /* ---------- sound and video ---------- */
     async wav() { const { synth } = await import('/tools/utilities.js'); return L.wav(synth(2, (t, c) => (t > 0.8 && t < 1.2 ? 0 : 0.5 * Math.sin(2 * Math.PI * (c ? 660 : 440) * t)), 2), 'tone.wav'); },
     webm: () => movie('clip.webm', 'WebMOutputFormat', 'vp8', 'opus'),
@@ -97,8 +109,8 @@
 
   /* ---------- driving ---------- */
   // Files a tool gets when its field says no more than "a picture" or "any file".
-  const GIVE = { 'qr-scanner': ['qr'], 'checksum-check': ['txt', 'png', 'sums'], 'pdf-unlock': ['locked'], 'pdf-change-password': ['locked'], 'pdf-compare': ['pdf', 'pdf2'], 'pdf-merge': ['pdf', 'pdf2'], 'pdf-interleave': ['pdf', 'pdf2'], 'decrypt-file': ['sealed'], 'zip-browser': ['zip'], 'zip-tool': ['txt', 'png'], 'zip-create': ['txt', 'png', 'csv'], 'gif-to-png': ['gif'], 'gif-frames': ['gif'], 'duplicate-files': ['txt', 'txt', 'png'], 'file-compare': ['txt', 'csv'], 'image-compare': ['png', 'png2'], 'exif-viewer': ['jpg'], 'exif-remover': ['jpg'], 'image-metadata': ['jpg'], 'remove-metadata': ['jpg'], 'svg-to-png': ['svg'], 'batch-rename': ['txt', 'png'], 'file-type-detector': ['png', 'txt', 'zip', 'docx'] };
-  const SET = { 'pdf-unlock': { password: 'open' }, 'pdf-change-password': { password: 'open', user: 'new', user2: 'new' }, 'pdf-protect': { user: 'open', user2: 'open' }, 'pdf-extract': { pages: '2, 4' }, 'pdf-delete-pages': { pages: '2-3' }, 'pdf-duplicate': { pages: '1' }, 'encrypt-file': { pw: 'pw', pw2: 'pw' }, 'decrypt-file': { pw: 'pw' }, 'encrypt-text': { pw: 'pw', pw2: 'pw' } };
+  const GIVE = { 'qr-scanner': ['qr'], 'checksum-check': ['txt', 'png', 'sums'], 'pdf-unlock': ['locked'], 'pdf-change-password': ['locked'], 'pdf-compare': ['pdf', 'pdf2'], 'pdf-merge': ['pdf', 'pdf2'], 'pdf-interleave': ['pdf', 'pdf2'], 'decrypt-file': ['sealed'], 'zip-browser': ['zip'], 'zip-tool': ['txt', 'png'], 'zip-create': ['txt', 'png', 'csv'], 'gif-to-png': ['gif'], 'gif-frames': ['gif'], 'duplicate-files': ['txt', 'txt', 'png'], 'file-compare': ['txt', 'csv'], 'image-compare': ['png', 'png2'], 'exif-viewer': ['jpg'], 'exif-remover': ['jpg'], 'image-metadata': ['jpg'], 'remove-metadata': ['jpg'], 'svg-to-png': ['svg'], 'batch-rename': ['txt', 'png'], 'file-type-detector': ['png', 'txt', 'zip', 'docx'], 'program-inspector': ['apk'], 'safe-replace': ['toml'], 'project-check': ['txt', 'md'], 'text-encoding': ['txt', 'csv'], 'garbled-names': ['garbled'] };
+  const SET = { 'pdf-unlock': { password: 'open' }, 'pdf-change-password': { password: 'open', user: 'new', user2: 'new' }, 'pdf-protect': { user: 'open', user2: 'open' }, 'pdf-extract': { pages: '2, 4' }, 'pdf-delete-pages': { pages: '2-3' }, 'pdf-duplicate': { pages: '1' }, 'encrypt-file': { pw: 'pw', pw2: 'pw' }, 'decrypt-file': { pw: 'pw' }, 'encrypt-text': { pw: 'pw', pw2: 'pw' }, 'byte-search': { q: '0x4e47' }, 'binary-table': { n: 3 } };
   const BY_EXT = [['.docx', 'docx'], ['.pptx', 'pptx'], ['.xlsx', 'xlsx'], ['.ttf', 'font'], ['.pdf', 'pdf'], ['.svg', 'svg'], ['.gif', 'gif'], ['.webp', 'webp'], ['.avif', 'avif'], ['.bmp', 'bmp'], ['.jpg', 'jpg'], ['.jpeg', 'jpg'], ['.png', 'png'], ['.html', 'html'], ['.md', 'md'], ['.csv', 'csv'], ['.json', 'json'], ['.txt', 'txt']];
   const kinds = (accept) => (accept === '*' ? ['png', 'txt'] : accept.startsWith('audio/') ? ['wav', 'wav'] : accept.startsWith('video/') ? ['webm', 'webm'] : /^\.heic/.test(accept) ? [] : accept.startsWith('image/*') ? ['png', 'jpg', 'png2'] : [BY_EXT.find(([e]) => accept.split(',').some((a) => a.trim() === e || (e.length > 3 && a.trim() === `image/${e.slice(1)}`)))?.[1]].filter(Boolean));
   async function filesFor(t) {
@@ -139,7 +151,7 @@
     while (performance.now() < end && (!out.childElementCount || out.querySelector('.busy') || ready() || idle())) await wait(40);
     await wait(30);
     const empty = keys.some((k) => !files[k].length && !t.fields[k].optional);
-    return { text: out.innerText.slice(0, 2000), files: out.querySelectorAll('.file').length, error: shown(), skipped: empty, busy: !!out.querySelector('.busy') };
+    return { text: out.innerText.slice(0, 2000), files: out.querySelectorAll('.file').length, error: shown() || (ready() ? 'the button does nothing' : ''), skipped: empty, busy: !!out.querySelector('.busy') };
   }
   // Flattens a result to its files and texts, whatever its shape.
   const flat = (r) => (r === null || r === undefined ? [] : r instanceof File || typeof r === 'string' ? [r] : Array.isArray(r) ? r.flatMap(flat) : r.$ === 'parts' ? r.list.flatMap(flat) : r.$ === 'text' ? [String(r.value)] : [r]);

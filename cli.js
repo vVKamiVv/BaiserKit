@@ -15,7 +15,7 @@ A folder stands for all files in it. Files without a name go to the first option
 A long text or a password can come from a file: --text @notes.txt. For a text that starts with @, write @@.
 
 Options for every tool
-  -o <folder>   save the files that the tool makes there
+  -o <folder>   save what the tool makes there: its files, and texts that have a file name
   -f            replace files that are already there
   -j            print the result as JSON
   -m <number>   print at most this many lines of each text and table
@@ -66,7 +66,7 @@ async function start(win, args) {
     if (files.length) await wc.debugger.sendCommand('DOM.setFileInputFiles', { files: files.map((f) => f.full), objectId: result.objectId });
     await page('take', key, files.map((f) => f.rel));
   }
-  const r = await page('run', { json: own.j, counts: own.c, max: own.m === null ? null : +own.m });
+  const r = await page('run', { json: own.j, counts: own.c, max: own.m === null ? null : +own.m, save: own.o !== null });
   await put(process.stdout, r.text); await put(process.stderr, r.remarks);
   if (own.o === null) { if (r.files.length) await put(process.stderr, 'Nothing was saved. Add -o <folder> to save.'); return r.problem ? 1 : 0; }
 

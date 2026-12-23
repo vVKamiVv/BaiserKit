@@ -1,7 +1,7 @@
 // The page's half of the command line, loaded by cli.js in the main process: reads the options, runs the tool, turns the result into text.
 import { tools } from './registry.js';
 import { accepts, missing, today, unfilled } from './form.js';
-import { num, size, sum, uniqueNames, UserError } from './lib.js';
+import { file, num, size, sum, uniqueNames, UserError } from './lib.js';
 
 class Wrong extends Error { name = 'Wrong'; }
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -153,9 +153,10 @@ function print(x) {
   if (x.type === 'table') return Array.isArray(x.rows) ? (([cols]) => [cols, ...x.rows.map((r) => cols.map((c) => r[c] ?? ''))].map((r) => r.map(cell).join('\t')).join('\n') + more)([[...new Set(x.rows.flatMap(Object.keys))]]) : `Table: ${num(x.rows)} rows, ${num(x.columns)} columns`;
   return x.type === 'facts' ? Object.entries(x.value).map(([k, y]) => `${k}: ${y}`).join('\n') : '';
 }
-export async function run({ json, counts, max }) {
+export async function run({ json, counts, max, save }) {
   const remarks = [], v = await values(remarks); let list;
   try { list = items(await tool.run(v, { signal: new AbortController().signal, example: false, progress() {} })); } catch (e) { if (!(e instanceof UserError)) throw e; list = [{ type: 'problem', value: e.message }]; }
+  if (save) list = list.map((x) => (x.type === 'text' && x.name ? { type: 'file', file: file(x.value, x.name) } : x));
   made = list.filter((x) => x.type === 'file').map((x) => x.file);
   const names = uniqueNames(made.map((f) => f.path ?? f.name)), out = made.map((f, i) => ({ name: names[i], size: f.size })), problem = list.some((x) => x.type === 'problem');
   let rest = list.filter((x) => x.type !== 'file');

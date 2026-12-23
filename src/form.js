@@ -358,7 +358,8 @@ export function unfilled(tool, v) {
   }
   return null;
 }
-export const missing = (tool, v) => Object.entries(tool.fields).some(([k, d]) => FILE_TYPES.has(d.t) && !d.optional && (d.t === 'file' ? !v[k] : v[k].length < (d.min ?? 1)));
+const lacking = (tool, v) => Object.entries(tool.fields).find(([k, d]) => FILE_TYPES.has(d.t) && !d.optional && (!d.when || d.when(v)) && (d.t === 'file' ? !v[k] : v[k].length < (d.min ?? 1)))?.[1];
+export const missing = (tool, v) => !!lacking(tool, v);
 
 export function mountForm(tool, root, { files = [] } = {}) {
   const host = h('div', { class: 'out', style: { minHeight: 0 } });
@@ -397,11 +398,13 @@ export function mountForm(tool, root, { files = [] } = {}) {
   }
   async function go() {
     const mine = ++run;
+    clearTimeout(timer); // this run already uses the last change
     ctl?.abort();
     ctl = new AbortController();
     if (!(await prepare()) || mine !== run) return;
     const v = values();
-    if (missing(tool, v)) { const d = Object.values(tool.fields).find((x) => FILE_TYPES.has(x.t) && !x.optional); idle(d.min > 1 ? `Add at least ${d.min} files to start.` : 'Add a file to start.'); tag.hidden = true; return; }
+    const d = lacking(tool, v);
+    if (d) { idle(d.min > 1 ? `Add at least ${d.min} files to start.` : 'Add a file to start.'); tag.hidden = true; return; }
     const gap = unfilled(tool, v);
     if (gap) { idle(gap); tag.hidden = true; return; }
     const bar = h('progress', { max: 1 }), msg = h('span', {}, 'Working…');

@@ -51,6 +51,12 @@ async function commands() {
   writeFileSync(at('saved', 'here', 'fine', 'in.txt'), 'mine');
   await says('nothing is replaced unasked', ['run', 'zip-tool', 'evil.zip', '--mode', 'out', '-o', 'saved/here'], 2, () => readFileSync(at('saved', 'here', 'fine', 'in.txt'), 'utf8') === 'mine');
   await says('replaced with -f', ['run', 'zip-tool', 'evil.zip', '--mode', 'out', '-o', 'saved/here', '-f'], 0, () => readFileSync(at('saved', 'here', 'fine', 'in.txt'), 'utf8') === '3');
+  writeFileSync(at('release', 'app.toml'), 'version = "1.2.0"\r\n'); writeFileSync(at('changes.txt'), '<<<<\nversion = "1.2.0"\n====\nversion = "1.3.0"\n>>>>\n');
+  const bump = ['run', 'safe-replace', 'release', '--s', '@changes.txt', '-o', '.', '-f'], toml = () => readFileSync(at('release', 'app.toml'), 'utf8');
+  await says('files changed in place', bump, 0, () => toml() === 'version = "1.3.0"\r\n');
+  await says('nothing changed the second time', bump, 1, (r) => /0 times instead of 1/.test(r.out) && toml() === 'version = "1.3.0"\r\n');
+  await says('a checksum list saved as a file', ['run', 'file-hash', 'release', '-o', 'sums'], 0, () => /^[0-9a-f]{64} {2}app\.toml$/m.test(readFileSync(at('sums', 'SHA256SUMS.txt'), 'utf8')));
+  await says('the version of a real program', ['run', 'program-inspector', process.execPath], 0, (r) => r.out.includes(`Version number: ${process.versions.electron}.0`) && /^ffmpeg\.dll\t.*come with the program/m.test(r.out));
   rmSync(dir, { recursive: true, force: true });
   return checks;
 }
