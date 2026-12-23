@@ -1,5 +1,5 @@
 // Tools for a project folder and its releases. Imported by app.js.
-import { area, check, code, group, many, note, numb, one, parts, rows, text, pick } from '../registry.js';
+import { area, check, code, group, many, note, numb, one, parts, pick, rows, text } from '../registry.js';
 import { bad, bytesOf, ext, fail, file, hex, num, reEscape, size, sum, tick, utf8 } from '../lib.js';
 import { bomOf, decode, encode, encodingName, pieces, readText, sameBytes } from '../bytes.js';
 import { sha } from '../hash.js';
@@ -27,7 +27,7 @@ function readChanges(s) {
   return out.length ? out : fail('Add at least one change.');
 }
 T('safe-replace', 'Safe Replace', 'Change text in many files, but only if every old text is found exactly as often as it should', {
-  f: many('Drop files or a folder', '*', { hint: 'Your own files are not changed. You get changed copies with the same folders.' }),
+  f: many('Drop files or a folder', '*', { together: true, hint: 'Your own files are not changed. You get changed copies with the same folders.' }),
   s: area('Changes', '<<<<\nversion = "1.2.0"\n====\nversion = "1.3.0"\n>>>>', { rows: 10, hint: 'Old text between <<<< and ====, new text between ==== and >>>>. As many changes as you like, over several lines too. "<<<< 3" means that it must be there 3 times.' }),
   each: pick('Count', [['all', 'In all files together'], ['each', 'In every file on its own']]),
 }, async (v, ctx) => {
@@ -58,6 +58,47 @@ T('safe-replace', 'Safe Replace', 'Change text in many files, but only if every 
   const total = sum(hits.map((x) => x.length));
   return parts(note(`✓ ${num(total)} ${total === 1 ? 'place' : 'places'} changed in ${num(docs.length)} of ${num(v.f.length)} files.`), docs, rows(list.map((c, k) => ({ Change: k + 1, 'Old text': clip(c.old), 'New text': clip(c.new), Where: hits[k].join(', ') }))), skipped.length ? `Skipped, because it is no text: ${clip(skipped.join(', '), 200)}` : null);
 }, 'find replace patch many files exact', { go: 'Replace' });
+
+/* ---------- two logs side by side ---------- */
+const LINE = String.raw`(?<time>(?:\d{4}-\d\d-\d\d[T ])?\d+(?:[:.,]\d+)*)(?:Z|\s?(?:ms|us|s)\b)?[\s\]):|,;>-]*(?<event>.+)`;
+const UNIT = { s: 1, ms: 1e-3, us: 1e-6, f: 1 / 60 };
+// "12:34:56.789", with or without a date, or a plain number, in seconds.
+export function seconds(s, unit = 's') {
+  const m = s.trim().replace(/,(\d+)$/, '.$1').match(/^(?:(\d{4}-\d\d-\d\d)[T ])?((?:\d+:)*)(\d+(?:\.\d+)?)$/);
+  if (!m) return NaN;
+  return !m[1] && !m[2] ? m[3] * UNIT[unit] : (m[1] ? Date.parse(m[1]) / 1000 : 0) + m[2].split(':').slice(0, -1).reduce((t, x) => (t + +x) * 60, 0) + +m[3];
+}
+T('log-compare', 'Log Compare', 'Two logs of the same run: which events are missing, and how far apart are the rest', {
+  a: one('First log', '*'), b: one('Second log', '*'),
+  re: text('How a line is read', LINE, { def: LINE, hint: 'A regular expression. (?<time>…) takes the time out of a line and (?<event>…) the name of the event. Other lines are skipped.' }),
+  unit: pick('Plain numbers are', [['s', 'Seconds'], ['ms', 'Milliseconds'], ['us', 'Microseconds'], ['f', 'Frames, 60 per second']]),
+  zero: pick('Times count from', [['both', 'The first event that both have'], ['log', 'Zero, as written in the logs']]),
+  off: numb('Off means more than (seconds)', 0.1, { min: 0 }), loose: check('Ignore the numbers in event names'), few: check('Show only what is off or missing'),
+}, async (v, ctx) => {
+  let re; try { re = new RegExp(v.re, 'iu'); } catch (e) { fail(`The regular expression does not work. ${e.message}`); }
+  if (!/\(\?<time>/.test(v.re) || !/\(\?<event>/.test(v.re)) fail('The regular expression needs both (?<time>…) and (?<event>…).');
+  const read = async (f) => {
+    const l = (readText(await bytesOf(f))?.text ?? fail(`"${f.name}" is not a text file.`)).split(/\r?\n/), list = l.flatMap((x, i) => {
+      const g = x.match(re)?.groups, t = g?.time ? seconds(g.time, v.unit) : NaN, name = g?.event?.trim();
+      return name && !Number.isNaN(t) ? [{ line: i + 1, t, name, key: v.loose ? name.replace(/0x[\da-f]+|\d+(?:\.\d+)?/gi, '#') : name }] : [];
+    });
+    return list.length ? { list, left: l.filter((x) => x.trim()).length - list.length } : fail(`No line of "${f.name}" has a time and an event. Change how a line is read.`);
+  };
+  const [a, b] = [await read(v.a), await read(v.b)], { diffArrays } = await import('diff'), pairs = [];
+  ctx.progress(0.3, 'Matching the events'); await tick();
+  const steps = diffArrays(a.list.map((x) => x.key), b.list.map((x) => x.key), { timeout: 20000 }) ?? fail('The two logs are too different to match their events. Check how a line is read.');
+  let i = 0, j = 0;
+  for (const s of steps) for (let n = s.value.length; n; n--) pairs.push([s.added ? null : a.list[i++], s.removed ? null : b.list[j++]]);
+  const both = pairs.filter(([x, y]) => x && y), [za, zb] = v.zero === 'both' && both.length ? both[0].map((x) => x.t) : [0, 0], gap = ([x, y]) => y.t - zb - (x.t - za);
+  const d = v.unit === 'us' ? 6 : 3, at = (x, z) => (x ? (x.t - z).toFixed(d) : ''), signed = (x) => `${x > 0 ? '+' : ''}${x.toFixed(d)} s`.replace(/^-(0\.0+ s)$/, '$1');
+  const far = both.reduce((m, p) => (m && Math.abs(gap(m)) >= Math.abs(gap(p)) ? m : p), null), isLate = (p) => Math.abs(gap(p)) > v.off + 1e-9, late = both.filter(isLate), only = (k) => pairs.filter((p) => !p[1 - k]).length;
+  const list = pairs.filter((p) => !v.few || !p[0] || !p[1] || isLate(p)), lost = only(0) + only(1);
+  return parts(!both.length ? bad('The logs have no event in common.') : lost || late.length ? null : note(`✓ Both logs have the same events in the same order, and none is more than ${num(v.off, 6)} s off.`), {
+    'Events in both': num(both.length), 'Only in the first log': num(only(0)), 'Only in the second log': num(only(1)), [`More than ${num(v.off, 6)} s off`]: num(late.length),
+    ...(far && { 'Average difference': signed(sum(both.map(gap)) / both.length), 'Average size of it': `${(sum(both.map((p) => Math.abs(gap(p)))) / both.length).toFixed(d)} s`, 'Largest difference': `${signed(gap(far))}, ${clip(far[0].name)} (lines ${far[0].line} and ${far[1].line})` }),
+    'Lines without a time or event': `${num(a.left)} and ${num(b.left)}`,
+  }, list.length && rows(list.map((p) => ({ Event: clip((p[0] ?? p[1]).name, 100), 'Line 1': p[0]?.line ?? '–', 'Line 2': p[1]?.line ?? '–', 'Time 1': at(p[0], za), 'Time 2': at(p[1], zb), Difference: !p[1] ? 'only in the first' : !p[0] ? 'only in the second' : signed(gap(p)) })), { limit: 500, name: 'log-compare' }), 'A plus means that the event comes later in the second log.');
+}, 'diff trace timing event order regression emulator port', { go: 'Compare', layout: 'stack' });
 
 /* ---------- project check ---------- */
 const blank = (s) => s.replace(/[^\n]/g, ' ');

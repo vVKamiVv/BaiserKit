@@ -15,6 +15,8 @@
   await is('MD5', hash.md5(abc), '900150983cd24fb0d6963f7d28e17f72');
   await is('MD5 of nothing', hash.md5(new Uint8Array()), 'd41d8cd98f00b204e9800998ecf8427e');
   await is('MD5 over a block edge', hash.md5(L.utf8('12345678901234567890123456789012345678901234567890123456789012345678901234567890')), '57edf4a22be3c955ac49da2e2107b67a');
+  const long = L.file(new Uint8Array(2 ** 24 + 70001).map((_, i) => (i * i) >> 7), 'long.bin'), go = { signal: new AbortController().signal, progress() {} };
+  await is('Checksums in pieces are the same', hash.hashFile(long, hash.KINDS, go, 0).then((o) => JSON.stringify(o)), JSON.stringify(await hash.allHashes(await L.bytesOf(long))));
   await is('CRC-32', hash.crc32(L.utf8('123456789')), 'cbf43926');
   await says('SHA family', 'hash-generator', { text: 'abc', key: '' }, 'a9993e364706816aba3e25717850c26c9cd0d89d', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f');
   await says('HMAC-SHA-256', 'hash-generator', { text: 'what do ya want for nothing?', key: 'Jefe' }, '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
@@ -151,6 +153,14 @@
   b = await heard('audio-trimmer', { f: tone, s: { from: 0.5, to: 1.75 }, k: 'drop' }); near('Cut-out sound', b.duration, 1.75, 0.001);
   b = await heard('remove-silence', { f: [L.wav(synth(5, (t) => (t < 1 || (t > 2 && t < 3) || t > 4.5 ? 0 : 0.5 * Math.sin(2 * Math.PI * 440 * t))), 'gaps.wav')], min: 0.4, keep: 0.2 }); near('Silence removed', b.duration, 2.9, 0.05);
   b = await heard('audio-joiner', { f: [tone, tone], k: 'fade', s: 1 }); near('Joined with a crossfade', b.duration, 5, 0.001);
+  const duo = L.wav(synth(3, (t, c) => 0.5 * Math.sin(2 * Math.PI * (c ? 880 : 440) * t), 2), 'duo.wav');
+  // LAME makes MP3s 5% quieter on purpose, so that they do not clip.
+  for (const [as, codec] of [['mp3', 'mp3'], ['m4a', 'aac'], ['opus', 'opus']]) {
+    const f = filesOf(await call('audio-converter', { f: [duo], as, kb: '128' }))[0], t = await new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(f) }).getPrimaryAudioTrack();
+    b = await L.decodeAudio(f); add(`${as}: name and format`, f.name === `duo.${as}` && f.type.startsWith('audio/') && await t.getCodec() === codec, `${f.name} ${f.type} ${await t.getCodec()}`);
+    near(`${as}: length`, b.duration, 3, 0.08); near(`${as}: left side`, hertz(b), 440, 3); near(`${as}: right side`, hertz({ getChannelData: () => b.getChannelData(1), sampleRate: b.sampleRate }), 880, 3); near(`${as}: loudness`, snd.rms(b), snd.rms(await L.decodeAudio(duo)), 0.02); near(`${as}: kbit/s`, (f.size * 8) / 3000, 128, 25);
+  }
+  b = await heard('audio-tempo', { f: [tone], x: 1.5, as: 'mp3' }); near('Changed sound as MP3', b.duration, 2, 0.08);
   b = await heard('dtmf-generator', { t: '1', on: 1000, off: 0 });
   const re = Float64Array.from({ length: 32768 }, (_, i) => b.getChannelData(0)[4000 + i]), im = new Float64Array(32768); snd.fft(re, im);
   const power = [...re].slice(0, 16384).map((x, i) => [Math.hypot(x, im[i]), (i * 48000) / 32768]).sort((x, y) => y[0] - x[0]), one = power[0][1], two = power.find(([, f]) => Math.abs(f - one) > 100)[1];
@@ -253,6 +263,58 @@
   await says('What Shift-JIS lacks', 'shift-jis-check', { s: '日本〜\ncafé' }, '"Letter":"〜","Code":"U+301C","Times":"1","Lines":"1","Instead":"～"', '日本～\ncafe');
   await is('Half width to full width', call('kana-width', { s: 'ｶﾞｲﾄﾞ　Ｖｏｌ．１ ﾊﾟ｡①' }).then((r) => r.value), 'ガイド Vol.1 パ。①');
   await is('Full width to half width', call('kana-width', { s: 'ガイド Vol.1 ヴ。漢', kana: 'half', latin: 'full' }).then((r) => r.value), 'ｶﾞｲﾄﾞ　Ｖｏｌ．１　ｳﾞ｡漢');
+
+  const { seconds } = await import('/tools/project.js');
+  await is('Times in logs', ['12:34:56.5', '01:02,25', '1500', '2026-01-02T00:00:01', 'x'].map((s) => seconds(s, 'ms')).join(), `45296.5,62.25,1.5,${Date.UTC(2026, 0, 2) / 1000 + 1},NaN`);
+  const logs = { a: put('a.log', '=== start\n[10.000] boot\n[11.500] load 0x10\n[12.000] music on\n[13.000] fade\n[14.000] end\n'), b: put('b.log', '00:20.000 boot\n00:21.540 load 0x22\n00:22.300 music on\n00:23.500 shake\n00:23.900 end\n') };
+  await says('Log compare', 'log-compare', { ...logs, loose: true }, '"Events in both":"4","Only in the first log":"1","Only in the second log":"1","More than 0.1 s off":"1","Average difference":"+0.060 s","Average size of it":"0.110 s","Largest difference":"+0.300 s, music on (lines 4 and 3)","Lines without a time or event":"1 and 0"', '"Event":"load 0x10","Line 1":3,"Line 2":2,"Time 1":"1.500","Time 2":"1.540","Difference":"+0.040 s"', '"Event":"shake","Line 1":"–","Line 2":4', 'only in the second');
+  await says('Two logs that agree', 'log-compare', { a: logs.a, b: logs.a }, '✓ Both logs have the same events in the same order');
+  await refuses('A log without times', () => call('log-compare', { a: put('a.log', 'hello'), b: logs.b }));
+
+  // Patches. The first is made by hand from the RFC and uses every kind of address, the second is packed the way xdelta3 does it: one LZMA stream over all parts.
+  const all = (r) => L.deutf8(new Uint8Array(r)), patched = (f, p) => call('patch-apply', { f, p }).then(async (r) => all(await filesOf(r)[0].arrayBuffer()));
+  const byHand = raw(0xd6, 0xc3, 0xc4, 0, 0, 1, 10, 0, 28, 41, 0, 5, 11, 7, 0x78, 0x79, 0x7a, 0x51, 0x21, 0x14, 4, 0, 5, 0x24, 0x44, 0x74, 0x26, 0xa3, 0x13, 6, 0, 12, 4, 14, 1, 6, 8, 6, 4, 4, 14, 6, 0, 2, 2, 1, 9, 0x57, 2, 0x97, 0x6f, 0x6b, 0x14, 3, 0);
+  const ten = put('ten.txt', 'ABCDEFGHIJ');
+  await is('Patch with every kind of address', patched(ten, put('a.xdelta', byHand)), 'ABCDxyzQQQQQABCDxyzQxyzQQQQQQQ!GHIJIJABCDxyzQok');
+  const song = (a, b) => L.range(b - a, (i) => `${((a + i) * 7919) % 1000} battle music ${(a + i) % 7}, 日本語\n`).join('');
+  await is('Patch packed with LZMA', patched(ten, put('b.xdelta', Uint8Array.from(atob('1sPEAAECBIEMgmYBfwMAAciXP4Jm/Td6WFoAAAD/EtlBAgAhARYAAAB0L+Wj4AFlAF5dABgICMcCWZiy9eL0SYmo4junTiSWf7YzWmzpRnaJYqjV7xQNjRTLGq48Frn7pyL+D016uXyjfHI+VOenK1k24jJuwGrzMw9Ea6KOFpiXbzi9D+DyhaW+mAZRBMdCheIBgmYEOoNBAS0DALabvV6DQYABwAAlAOAqWsAYvMF4E4eUriqs24GB53ET6wAnbcUaZf76ninGuD4jOnoBg0E='), (c) => c.charCodeAt(0)))), song(0, 12) + song(5, 20));
+  await says('A patch without a check sum', 'patch-apply', { f: ten, p: put('a.xdelta', byHand) }, 'no check sum');
+  await refuses('Cut-off patch', () => patched(ten, put('a.xdelta', byHand.slice(0, 30))));
+  const v1 = put('game.bin', song(0, 30000)), v2 = put('game-new.bin', `${song(15000, 30000)}NEW${'\0'.repeat(9000)}${song(0, 14999)}`), diff12 = filesOf(await call('patch-make', { a: v1, b: v2 }))[0];
+  add('A patch is small', diff12.size < 200 && diff12.name === 'game-new.xdelta', `${diff12.name} ${diff12.size}`);
+  await is('A made patch gives back the file', call('patch-apply', { f: v1, p: diff12 }).then(async (r) => `${filesOf(r)[0].name} ${all(await filesOf(r)[0].arrayBuffer()) === await v2.text()}`), 'game-new.bin true');
+  await refuses('Patch for another file', () => patched(put('game.bin', song(1, 30001)), diff12));
+
+  // Text from pictures.
+  {
+    const page = async (list, name, { w = 900, bg = '#fff', fg = '#111', font = '28px "Segoe UI"' } = {}) => { const c = L.canvas(w, 40 + list.length * 60, bg), g = c.getContext('2d'); g.fillStyle = fg; g.font = font; g.textBaseline = 'top'; list.forEach((t, i) => g.fillText(t, 30, 30 + i * 60)); return L.encode(c, 'png', 100, name); };
+    const poem = ['The captain looked at the old map,', 'folded it twice and put it away.', 'In 1986, only 12 of the 340 houses were in use.'], kana = ['今日はいい天気ですね。', '戦闘を開始しますか', 'データをロードしました'], yu = { font: '32px "Yu Gothic"' };
+    const readPic = (lang, ...files) => call('image-to-text', { files, lang }).then((r) => r.value), english = await page(poem, 'poem');
+    // A reader may take one letter in fifty for its twin (奥 and 奧) and sees paragraphs of its own.
+    const near = async (name, got, want) => { const t = (await got).replace(/\n+/g, '\n'), a = [...t], b = [...want], off = b.filter((c, i) => c !== a[i]).length; add(name, a.length === b.length && off <= Math.ceil(b.length / 50), `${JSON.stringify(t)} instead of ${JSON.stringify(want)}`); };
+    await near('English text from a picture', readPic('en', english), poem.join('\n'));
+    await near('White on dark', readPic('en', await page(poem, 'dark', { bg: '#1a2040', fg: '#ffe' })), poem.join('\n'));
+    await near('Japanese text from a picture', readPic('ja', await page(kana, 'kana', yu)), kana.join('\n'));
+    await near('Japanese on a see-through picture', readPic('ja', await page(kana, 'clear', { ...yu, bg: undefined })), kana.join('\n'));
+    const longRow = '森の奥から不思議な光が見えたのでランプを手に取って外へ出ました朝になると村の人々は川で魚をとり';
+    await near('A long Japanese row is read in pieces', readPic('ja', await page([longRow], 'long', { ...yu, w: 1700 })), longRow);
+    await near('Text from a scanned PDF', readPic('en', filesOf(await call('images-to-pdf', { files: [english] }))[0]), poem.join('\n'));
+    await near('Two pictures at once', Promise.all([readPic('en', english, await page(['Second page'], 'two')), readPic('en', await page(['Something else'], 'three'))]).then((x) => x.join('|')), `--- poem.png ---\n${poem.join('\n')}\n--- two.png ---\nSecond page|Something else`);
+    await is('A picture without text', readPic('en', await L.encode(L.canvas(300, 200, '#345'), 'png', 100, 'none')), 'No text found.');
+  }
+
+  // A recipe: files keep their folders, texts take the name of their file, and one bad file does not stop the others.
+  const { cook } = await import('/studios/recipes.js'), ctx = { signal: new AbortController().signal, progress() {} };
+  const dish = async (f, ...steps) => { const r = await cook(steps.map(([id, set, all = false]) => ({ id, set, all })), f, ctx); return { r, files: filesOf(r).map((x) => x.path).join(), text: words(r) }; };
+  const pics = [Object.assign(await sample('png'), { path: 'trip/day 1/sample.png' }), Object.assign(await sample('jpg'), { path: 'trip/photo.jpg' }), put('trip/broken.png', 'no picture'), put('trip/list.txt', 'x')];
+  const cooked = await dish(pics, ['image-resize', { by: 'px', w: '100', h: '' }], ['image-convert', { fmt: 'webp' }]);
+  await is('Recipe over a folder', `${cooked.files} ${/"File":"trip\/broken.png","Step":"1/.test(cooked.text)} ${/"File":"trip\/list.txt","Step":"1/.test(cooked.text)}`, 'trip/day 1/sample-100x66.webp,trip/photo-100x133.webp true true');
+  await is('Recipe step uses its settings', L.loadImage(filesOf(cooked.r)[0]).then((c) => `${c.width}x${c.height}`), '100x66');
+  const lines = await dish([put('t/a.txt', 'b\na\nb\n'), put('t/日本.log', '2\n1')], ['sort-lines', {}], ['reverse-lines', {}]);
+  await is('Recipe over texts', Promise.all(filesOf(lines.r).map((f) => f.text())).then((l) => `${lines.files} ${JSON.stringify(l)}`), 't/a.txt,t/日本.log ["b\\nb\\na","2\\n1"]');
+  await is('Recipe makes one result of all files', dish([put('p/a.txt', '1'), put('p/b.txt', '2')], ['zip-create', { name: 'both' }, true]).then((x) => x.files), 'both.zip');
+  await is('Recipe that ends in facts', dish([put('p/a.txt', 'one two')], ['word-counter', {}]).then((x) => /"File":"p\/a.txt","Words":"?2/.test(x.text)), true);
+  await refuses('Recipe without a fitting file', () => dish([put('a.txt', 'x')], ['image-resize', {}]));
 
   // In the window: a press right after a change must not be lost, and a file that is not needed must not be asked for.
   const main = document.getElementById('main'), shown = () => main.querySelector('section.out > .out').innerText;

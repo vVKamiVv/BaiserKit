@@ -1,10 +1,12 @@
 const { app, BrowserWindow, desktopCapturer, ipcMain, Menu, net, protocol, session } = require('electron');
+const { execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
 const { brotliDecompress } = require('node:zlib');
+const { expand, hand } = require('./disk.js');
 
 const SMOKE = !app.isPackaged && process.argv.includes('--smoke');
 // Everything after "--" is a command for cli.js. Chromium itself reads no switches there.
@@ -12,7 +14,7 @@ const CLI = !SMOKE && process.argv.includes('--') ? process.argv.slice(process.a
 const SRC = path.join(__dirname, 'src');
 const LIB = path.join(__dirname, 'node_modules');
 // The test must not touch the user's favourites and drafts.
-if (SMOKE) app.setPath('userData', path.join(app.getPath('temp'), 'baiserkit-test'));
+if (SMOKE) app.setPath('userData', path.join(app.getPath('temp'), `baiserkit-test-${process.env.PART?.replace(/\W/g, '-') ?? 'all'}`));
 // Commands may run side by side, and next to an open window, so each has a folder of its own.
 if (CLI) app.setPath('userData', path.join(app.getPath('temp'), `baiserkit-cli-${process.pid}`));
 if (CLI) app.commandLine.appendSwitch('log-level', '3'); // Chromium's own remarks do not belong in the error output
@@ -115,6 +117,35 @@ ipcMain.handle('pick-screen', fromKit((id) => { captureSource = id; }));
 ipcMain.handle('brotli', fromKit((bytes) => promisify(brotliDecompress)(bytes, { maxOutputLength: 128 * 1024 ** 2 })));
 ipcMain.handle('titlebar', fromKit((color, symbolColor) => win.setTitleBarOverlay({ color, symbolColor, height: 44 })));
 
+// "Open in BaiserKit" in the right-click menu of files and folders, for this user only. It names this BaiserKit.exe, so after the app has moved it counts as off.
+const PLACES = ['*', 'Directory'].map((x) => `HKCU\\Software\\Classes\\${x}\\shell\\BaiserKit`), COMMAND = `"${process.execPath}" "%1"`;
+const reg = (...args) => promisify(execFile)(path.join(process.env.SystemRoot, 'System32', 'reg.exe'), args, { windowsHide: true });
+ipcMain.handle('menu', fromKit(async (on) => {
+  if (!app.isPackaged) return null;
+  for (const key of PLACES) {
+    if (on === true) for (const x of [[key, '/ve', '/d', 'Open in BaiserKit'], [key, '/v', 'Icon', '/d', process.execPath], [`${key}\\command`, '/ve', '/d', COMMAND]]) await reg('add', ...x, '/f');
+    if (on === false) await reg('delete', key, '/f').catch(() => {}); // it may be gone already
+  }
+  return reg('query', `${PLACES[0]}\\command`, '/f', COMMAND, '/d', '/e').then(() => true, () => false);
+}));
+
+// Files that Windows starts the app with: from the right-click menu, or dropped on BaiserKit.exe.
+const given = SMOKE || CLI ? [] : process.argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-') && existsSync(a)).map((a) => path.resolve(a));
+let together = [], last = 0, soon;
+function open(paths) {
+  // Windows starts the app once for each marked file, so files that come close together belong together.
+  if (Date.now() - last > 2000) together = [];
+  together = [...new Set([...together, ...paths])]; last = Date.now();
+  clearTimeout(soon);
+  soon = setTimeout(async () => {
+    await app.whenReady(); // with several files marked, the others may arrive before the window is there
+    const wc = win.webContents;
+    if (wc.isLoading()) await new Promise((ok) => { wc.once('did-finish-load', ok); });
+    const names = await hand(wc, together.flatMap(expand));
+    wc.executeJavaScript(`dispatchEvent(new CustomEvent('opened', { detail: ${JSON.stringify(names)} }))`);
+  }, 300);
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 820, minHeight: 560,
@@ -139,8 +170,8 @@ function createWindow() {
   win.loadURL('app://kit/');
 }
 
-if (!SMOKE && !CLI && !app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', () => { if (win.isMinimized()) win.restore(); win.focus(); });
+if (!SMOKE && !CLI && !app.requestSingleInstanceLock({ given })) app.quit();
+app.on('second-instance', (_e, _args, _dir, data) => { if (win?.isMinimized()) win.restore(); win?.focus(); if (data?.given?.length) open(data.given); });
 
 app.whenReady().then(() => {
   protocol.handle('app', serve);
@@ -152,7 +183,8 @@ app.whenReady().then(() => {
   });
   Menu.setApplicationMenu(null);
   createWindow();
-  if (SMOKE) require('./test/smoke.js')(win);
+  if (given.length) open(given);
+  if (SMOKE) require('./test/smoke.js')(win, open);
   if (CLI) require('./cli.js')(win, CLI);
 });
 app.on('window-all-closed', () => app.quit());

@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld('desk', {
   screens: () => ipcRenderer.invoke('screens'),
   pickScreen: (id) => ipcRenderer.invoke('pick-screen', id),
   brotli: (bytes) => ipcRenderer.invoke('brotli', bytes),
+  menu: (on) => ipcRenderer.invoke('menu', on),
   titlebar: (color, symbol) => ipcRenderer.invoke('titlebar', color, symbol),
 });

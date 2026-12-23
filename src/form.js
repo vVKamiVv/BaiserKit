@@ -23,7 +23,7 @@ export const today = () => { const d = new Date(); return new Date(d - d.getTime
 
 const makers = {
   text: (d, on) => { const i = h('input', { type: 'text', placeholder: d.ex, spellcheck: false, value: d.def ?? '', oninput: on }); return { el: field(d, i), get: () => i.value || d.ex, set: (v) => { i.value = v; }, example: () => !i.value && d.ex }; },
-  pass: (d, on) => { const i = h('input', { type: 'password', autocomplete: 'off', oninput: on }); return { el: field(d, i), get: () => i.value }; },
+  pass: (d, on) => { const i = h('input', { type: 'password', autocomplete: 'off', value: d.def ?? '', oninput: on }); return { el: field(d, i), get: () => i.value }; },
   num: (d, on) => { const i = h('input', { type: 'number', value: d.def ?? '', min: d.min, max: d.max, step: d.step ?? 'any', oninput: on }); return { el: field(d, i), get: () => (i.value === '' ? NaN : +i.value) }; },
   date: (d, on) => { const i = h('input', { type: 'date', value: d.def ?? today().slice(0, 10), oninput: on }); return { el: field(d, i), get: () => i.value }; },
   time: (d, on) => { const i = h('input', { type: 'time', value: d.def ?? '09:00', oninput: on }); return { el: field(d, i), get: () => i.value }; },
@@ -60,6 +60,10 @@ const makers = {
   span: spanField,
   pages: pagesField,
 };
+
+// Small controls share a row, big ones get the full width.
+const SMALL = new Set(['num', 'pick', 'color', 'date', 'time', 'stamp', 'range', 'check']);
+export const control = (d, on, values) => Object.assign(makers[d.t](d, on, values), { small: SMALL.has(d.t) });
 
 export function dropZone({ label = 'Drop a file here', hint, accept = '*', multiple = false, folder = false, onfiles }) {
   const input = h('input', { type: 'file', hidden: true, multiple, accept: accept === '*' ? '' : accept, webkitdirectory: folder, onchange: () => { onfiles([...input.files]); input.value = ''; } });
@@ -373,11 +377,10 @@ export function mountForm(tool, root, { files = [] } = {}) {
   const form = h('form', { class: 'panel fields', onsubmit: (e) => { e.preventDefault(); if (goBtn) go(true); } });
   let row = null;
   for (const [key, d] of Object.entries(tool.fields)) {
-    const f = makers[d.t](d, () => changed(), values);
+    const f = control(d, () => changed(), values);
     f.def = d;
     fields[key] = f;
-    // Small controls share a row, big ones get the full width.
-    if (['num', 'pick', 'color', 'date', 'time', 'stamp', 'range', 'check'].includes(d.t)) { if (!row) { row = h('div', { class: 'row' }); form.append(row); } row.append(f.el); } else { row = null; form.append(f.el); }
+    if (f.small) { if (!row) { row = h('div', { class: 'row' }); form.append(row); } row.append(f.el); } else { row = null; form.append(f.el); }
   }
   const goBtn = tool.go && h('button', { type: 'submit', class: 'btn main' }, tool.go);
   if (goBtn) form.append(h('div', { class: 'copyrow' }, goBtn));

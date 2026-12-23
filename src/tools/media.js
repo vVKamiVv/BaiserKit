@@ -76,25 +76,40 @@ async function remake(f, ctx, { video, audio, trim, kind = kindOf(f), tail = '-e
   if (video) out.info = `${video.width} × ${video.height}`;
   return { file: out, notes, before: f.size };
 }
+const AS = {
+  as: pick('Save as', [['wav', 'WAV, nothing lost'], ['mp3', 'MP3'], ['m4a', 'M4A (AAC)'], ['opus', 'Opus, the smallest']]),
+  kb: pick('Quality', [['96', 'Speech (96 kbit/s)'], ['128', 'Fine (128 kbit/s)'], ['192', 'Good (192 kbit/s)'], ['320', 'Best (320 kbit/s)']], '192', { when: (v) => v.as !== 'wav', hint: 'M4A goes up to 192.' }),
+};
+// A sound file in the chosen format, straight from file to file, so even hours of sound need little memory.
+async function saveAs(f, v, ctx, name) {
+  const { m, input, audio, length } = await source(f, 'audio'), rate = await audio.getSampleRate();
+  if (v.as === 'mp3' && !(await m.canEncodeAudio('mp3'))) (await import('mp3-encoder')).registerMp3Encoder();
+  const to = { wav: [m.WavOutputFormat, v.bits === '24' ? 'pcm-s24' : 'pcm-s16'], mp3: [m.Mp3OutputFormat, 'mp3'], m4a: [m.Mp4OutputFormat, 'aac'], opus: [m.OggOutputFormat, 'opus'] }[v.as];
+  const small = v.as === 'wav' ? { ...(+v.rate && { sampleRate: +v.rate }) } : { sampleRate: rate === 44100 && v.as !== 'opus' ? 44100 : 48000, quality: new m.Quality({ bitrate: Math.min(+v.kb, v.as === 'm4a' ? 192 : 320) * 1000 }) };
+  const ch = +v.ch || (v.as === 'wav' ? 0 : Math.min(2, await audio.getNumberOfChannels()));
+  const r = await convert(m, { format: new to[0](), input, video: { discard: true }, audio: { codec: to[1], ...small, ...(ch && { numberOfChannels: ch }) } }, ctx);
+  if (!r) return [];
+  const out = file(r.data, `${name}.${v.as}`); out.info = clock(length); return out;
+}
+const keep = (b, v, ctx, name) => { const w = wav(b, `${name}.wav`); w.info = clock(b.duration); return v.as === 'wav' ? w : saveAs(w, v, ctx, name); };
 const give = (r) => r && parts(r.file, ...r.notes);
 const V = (id, name, desc, fields, run, tags, o) => tool(id, name, desc, { f: CLIP, ...fields }, run, { tags: `video clip film mp4 webm mov ${tags}`, go: 'Make the video', slow: true, ...o });
 // A tool that turns each sound into a new one: fn(buffer, values, note) returns a buffer.
-const S = (id, name, desc, fields, tail, fn, tags) => tool(id, name, desc, { f: SNDS, ...fields }, (v, ctx) => each(v.f, ctx, async (f, i) => {
+const S = (id, name, desc, fields, tail, fn, tags) => tool(id, name, desc, { f: SNDS, ...fields, ...AS }, (v, ctx) => each(v.f, ctx, async (f, i) => {
   let extra = '';
-  const b = await fn(await pcm(f), v, (x) => { extra = `, ${x}`; }, (p) => ctx.progress((i + p) / v.f.length)), r = wav(b, `${base(f.name)}${tail}.wav`);
-  r.info = clock(b.duration) + extra;
+  const b = await fn(await pcm(f), v, (x) => { extra = `, ${x}`; }, (p) => ctx.progress((i + p) / v.f.length)), r = await keep(b, v, ctx, base(f.name) + tail);
+  if (r.info) r.info += extra;
   return r;
-}), { tags: `audio sound music mp3 wav ${tags}`, go: 'Change the sound' });
+}), { tags: `audio sound music mp3 wav m4a opus ${tags}`, go: 'Change the sound' });
 const gained = (b, g) => { const out = audioBuffer(b.numberOfChannels, b.length, b.sampleRate); for (let c = 0; c < b.numberOfChannels; c++) out.copyToChannel(b.getChannelData(c).map((x) => x * g), c); return out; };
 const level = (x) => (x > 0 ? `${num(db(x), 1)} dB` : 'silent');
 
 /* ---------- sound ---------- */
-tool('audio-trimmer', 'Audio Trimmer', 'Cut a piece out of a sound file', { f: SND, s: span('Part', outline), k: pick('Do this', [['keep', 'Keep only this part'], ['drop', 'Cut this part out']]) }, async (v) => {
+tool('audio-trimmer', 'Audio Trimmer', 'Cut a piece out of a sound file', { f: SND, s: span('Part', outline), k: pick('Do this', [['keep', 'Keep only this part'], ['drop', 'Cut this part out']]), ...AS }, async (v, ctx) => {
   const b = await pcm(v.f), { from, to } = chosen(v.s), a = Math.round(from * b.sampleRate), z = Math.min(b.length, Math.round(to * b.sampleRate));
   const list = v.k === 'drop' ? [[0, a], [z, b.length]].filter(([x, y]) => y > x) : [[a, z]];
   if (!list.length) fail('This would cut out the whole file.');
-  const out = pieces(b, list), r = wav(out, `${base(v.f.name)}-cut.wav`);
-  r.info = clock(out.duration); return r;
+  return keep(pieces(b, list), v, ctx, `${base(v.f.name)}-cut`);
 }, { tags: 'audio cut split mp3 wav ringtone', go: 'Cut it' });
 
 const CODEC = { avc: 'H.264 (AVC)', hevc: 'H.265 (HEVC)', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', aac: 'AAC', opus: 'Opus', mp3: 'MP3', flac: 'FLAC', vorbis: 'Vorbis', ac3: 'Dolby Digital (AC-3)', eac3: 'Dolby Digital Plus' };
@@ -170,18 +185,12 @@ S('remove-silence', 'Remove Silence', 'Cuts the quiet gaps out of a recording', 
 }, 'gaps pause podcast jump cut');
 S('stereo-to-mono', 'Stereo to Mono', 'One channel instead of two', { k: pick('Take', [['mix', 'Both sides, mixed'], ['0', 'Left side'], ['1', 'Right side']]) }, '-mono', (b, v) => { if (v.k === 'mix') return toChannels(b, 1); const out = audioBuffer(1, b.length, b.sampleRate); out.copyToChannel(b.getChannelData(Math.min(+v.k, b.numberOfChannels - 1)), 0); return out; }, 'channel mix');
 
-// Straight from file to file, so even hours of sound need little memory.
-const toWav = (v, ctx) => each(v.f, ctx, async (f) => {
-  const { m, input, length } = await source(f, 'audio');
-  const r = await convert(m, { format: new m.WavOutputFormat(), input, video: { discard: true }, audio: { codec: v.bits === '24' ? 'pcm-s24' : 'pcm-s16', ...(+v.rate && { sampleRate: +v.rate }), ...(+v.ch && { numberOfChannels: +v.ch }) } }, ctx);
-  if (!r) return [];
-  const out = file(r.data, `${base(f.name)}.wav`); out.info = clock(length); return out;
-});
-const QUALITY = { rate: pick('Sample rate', [['0', 'Same as the original'], ['48000', '48,000 Hz'], ['44100', '44,100 Hz (CD)'], ['22050', '22,050 Hz'], ['16000', '16,000 Hz (speech)']]), ch: pick('Channels', [['0', 'Same as the original'], ['2', 'Stereo'], ['1', 'Mono']]), bits: pick('Bits', [['16', '16 bit'], ['24', '24 bit']]) };
-tool('audio-converter', 'Audio to WAV', 'MP3, M4A, FLAC, OGG and others to WAV', { f: SNDS, ...QUALITY }, toWav, { tags: 'convert mp3 m4a aac flac ogg opus sound format', go: 'Convert' });
-tool('extract-audio', 'Extract Audio from Video', 'Saves the sound of a video as WAV', { f: many('Drop videos', VID), ...QUALITY }, toWav, { tags: 'rip soundtrack mp4 convert', go: 'Take the sound out' });
+const other = (v, ctx) => each(v.f, ctx, (f) => saveAs(f, v, ctx, base(f.name))), isWav = { when: (v) => v.as === 'wav' };
+const QUALITY = { ...AS, rate: pick('Sample rate', [['0', 'Same as the original'], ['48000', '48,000 Hz'], ['44100', '44,100 Hz (CD)'], ['22050', '22,050 Hz'], ['16000', '16,000 Hz (speech)']], '0', isWav), bits: pick('Bits', [['16', '16 bit'], ['24', '24 bit']], '16', isWav), ch: pick('Channels', [['0', 'Same as the original'], ['2', 'Stereo'], ['1', 'Mono']]) };
+tool('audio-converter', 'Audio Converter', 'Any sound or video file to MP3, M4A, Opus or WAV', { f: SNDS, ...QUALITY }, other, { tags: 'convert mp3 m4a aac flac ogg opus wav sound format encode', go: 'Convert' });
+tool('extract-audio', 'Extract Audio from Video', 'Saves the sound of a video as MP3, M4A, Opus or WAV', { f: many('Drop videos', VID), ...QUALITY }, other, { tags: 'rip soundtrack mp4 mp3 convert', go: 'Take the sound out' });
 
-tool('audio-joiner', 'Join Audio', 'Several sound files in one, with a gap or a crossfade', { f: many('Drop sound files', AUD, { min: 2, order: true }), k: pick('Between them', [['none', 'Nothing'], ['gap', 'Silence'], ['fade', 'Crossfade']]), s: numb('Seconds', 1, { min: 0.05, max: 60, when: (v) => v.k !== 'none' }) }, async (v, ctx) => {
+tool('audio-joiner', 'Join Audio', 'Several sound files in one, with a gap or a crossfade', { f: many('Drop sound files', AUD, { min: 2, order: true }), k: pick('Between them', [['none', 'Nothing'], ['gap', 'Silence'], ['fade', 'Crossfade']]), s: numb('Seconds', 1, { min: 0.05, max: 60, when: (v) => v.k !== 'none' }), ...AS }, async (v, ctx) => {
   const list = [];
   for (const [i, f] of v.f.entries()) { ctx.progress(i / v.f.length, f.name); list.push(await decodeAudio(f)); if (ctx.signal.aborted) return null; }
   const rate = Math.max(...list.map((b) => b.sampleRate)), ch = Math.min(2, Math.max(...list.map((b) => b.numberOfChannels)));
@@ -193,7 +202,7 @@ tool('audio-joiner', 'Join Audio', 'Several sound files in one, with a gap or a 
     const to = out.getChannelData(c); let at = 0;
     list.forEach((b, n) => { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) { const a = n && i < over ? Math.sin((i / over) * (Math.PI / 2)) : 1, z = n < list.length - 1 && d.length - i <= over ? Math.sin(((d.length - i) / over) * (Math.PI / 2)) : 1; to[at + i] += d[i] * a * z; } at += b.length + gap - over; });
   }
-  const top = peak(out), r = wav(top > 1 ? gained(out, 0.99 / top) : out, 'joined.wav'); r.info = `${clock(out.duration)}, ${list.length} files`; return r;
+  const top = peak(out), r = await keep(top > 1 ? gained(out, 0.99 / top) : out, v, ctx, 'joined'); if (r.info) r.info += `, ${list.length} files`; return r;
 }, { tags: 'merge combine audio mp3 mix', go: 'Join them' });
 
 /* ---------- made sounds ---------- */

@@ -7,17 +7,24 @@ const root = path.join(__dirname, '..'), out = path.join(root, 'dist', 'BaiserKi
 const { packages } = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 const parts = [`BaiserKit contains the software and fonts below, unchanged. Each keeps its own licence.
 
-heic-to (LGPL-3.0, with libheif and libde265) and mediabunny (MPL-2.0) are used as separate files. To put in your own
-version, unpack resources/app.asar with "npx @electron/asar extract", replace the folder in node_modules and pack it again.`];
+heic-to (LGPL-3.0, with libheif and libde265), @mediabunny/mp3-encoder (with LAME, LGPL-2.0, https://lame.sourceforge.io),
+the Meiki models in src/models (LGPL-3.0) and mediabunny (MPL-2.0) are used as separate files. To put in your own version, unpack resources/app.asar with "npx @electron/asar extract", replace the files and pack it again.`];
 
 for (const [where, p] of Object.entries(packages)) {
   const dir = path.join(root, where);
   if (!where || p.dev || where.includes('@napi-rs/') || !existsSync(dir)) continue;
-  const info = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')), files = readdirSync(dir).filter((f) => /^(licen[cs]e|copying|notice)/i.test(f));
+  const info = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')), files = readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile() && /^(licen[cs]e|copying|notice)/i.test(f.name)).map((f) => f.name);
   const home = info.repository?.url ?? info.repository ?? info.homepage ?? `https://www.npmjs.com/package/${info.name}`, by = info.author?.name ?? info.author ?? '';
   parts.push(`${info.name} ${p.version}\n${p.license}\n${home}\n\n${files.map((f) => readFileSync(path.join(dir, f), 'utf8').trim()).join('\n\n') || `The package has no licence file. It names the licence "${p.license}"${by && ` and the author ${by}`}.`}`);
 }
 parts.push(`Noto Serif JP (cut down to the characters this app shows)\nOFL-1.1\n\n${readFileSync(path.join(root, 'src', 'fonts', 'NotoSerifJP-LICENSE.txt'), 'utf8').trim()}`);
+// What is built into those packages, or comes from elsewhere, and is not named by them.
+const text = (...p) => readFileSync(path.join(root, ...p), 'utf8').trim(), own = (n) => text('build', 'licences', n), lame = ['node_modules', '@mediabunny', 'mp3-encoder', 'licenses', 'lame'];
+parts.push(`LAME (inside @mediabunny/mp3-encoder)\nLGPL-2.0\nhttps://lame.sourceforge.io\n\n${text(...lame, 'LICENSE')}\n\n${text(...lame, 'COPYING')}`,
+  `ONNX Runtime (inside onnxruntime-web)\nMIT\nhttps://github.com/microsoft/onnxruntime\n\n${own('onnxruntime.txt')}`,
+  `Leptonica (inside tesseract-wasm)\nBSD-2-Clause\nhttps://github.com/DanBloomberg/leptonica\n\n${own('leptonica.txt')}`,
+  `Tesseract (inside tesseract-wasm) and its English data (inside @tesseract.js-data/eng)\nApache-2.0\nhttps://github.com/tesseract-ocr\n\n${own('apache-2.0.txt')}`,
+  `Meiki text models\nLGPL-3.0\n\n${text('src', 'models', 'README.txt')}\n\n${text('node_modules', 'heic-to', 'LICENSE').replace(/^[^]*?(?= *GNU LESSER)/, '')}\n\n${own('gpl-3.0.txt')}`);
 writeFileSync(out, parts.join(`\n\n${'='.repeat(100)}\n\n`).replace(/\r?\n/g, '\r\n'));
 copyFileSync(path.join(__dirname, 'kit.cmd'), path.join(path.dirname(out), 'kit.cmd'));
 console.log(`${parts.length - 1} licences written to ${out}`);

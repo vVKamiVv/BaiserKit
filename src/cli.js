@@ -1,7 +1,8 @@
 // The page's half of the command line, loaded by cli.js in the main process: reads the options, runs the tool, turns the result into text.
+// Recipes (studios/recipes.js) run their steps with apply().
 import { tools } from './registry.js';
 import { accepts, missing, today, unfilled } from './form.js';
-import { file, num, size, sum, uniqueNames, UserError } from './lib.js';
+import { file, fromDisk, num, size, sum, uniqueNames, UserError } from './lib.js';
 
 class Wrong extends Error { name = 'Wrong'; }
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -50,7 +51,7 @@ export function plan(id, args) {
   return [...disk].map(([key, paths]) => ({ key, paths }));
 }
 export async function take(key, paths) {
-  const list = [...window.cliInput.files], d = tool.fields[key]; list.forEach((f, i) => { if (paths[i]) f.path = paths[i]; });
+  const list = fromDisk(paths), d = tool.fields[key];
   const put = (k, x, l) => { const ok = l.filter((f) => accepts(x.accept, f)), used = x.t === 'file' ? ok.slice(0, 1) : ok; if (used.length) files[k] = [...(files[k] ?? []), ...used]; return used; };
   if (d && isFile(d)) { if (!put(key, d, list).length) throw new Wrong(`--${key} got no file that "${tool.name}" can open.`); return; }
   // The line break at the end of a password file is no part of the password.
@@ -65,8 +66,8 @@ export async function take(key, paths) {
 
 const seconds = (s) => s.split(':').reduce((a, x) => a * 60 + (x.trim() ? +x : NaN), 0);
 const DATES = { date: ['date', 10], stamp: ['datetime-local', 19], time: ['time'] };
-// Gives every field the value that the window would give it.
-async function values(remarks) {
+// Gives every field the value that the window would give it. given: { field: ['text', …] }, files: { field: [File, …] }
+async function values(tool, given, files, remarks) {
   const v = {}, late = [], bad = (k, raw) => { throw new Wrong(`--${k} (${tool.fields[k].label}) can't be "${raw}". Try: kit help ${tool.id}`); };
   const make = {
     file: (d, raw, k) => files[k]?.[0] ?? null, files: (d, raw, k) => files[k] ?? [],
@@ -153,9 +154,10 @@ function print(x) {
   if (x.type === 'table') return Array.isArray(x.rows) ? (([cols]) => [cols, ...x.rows.map((r) => cols.map((c) => r[c] ?? ''))].map((r) => r.map(cell).join('\t')).join('\n') + more)([[...new Set(x.rows.flatMap(Object.keys))]]) : `Table: ${num(x.rows)} rows, ${num(x.columns)} columns`;
   return x.type === 'facts' ? Object.entries(x.value).map(([k, y]) => `${k}: ${y}`).join('\n') : '';
 }
+export const apply = async (t, set, list, ctx = { signal: new AbortController().signal, progress() {} }, remarks = []) => items(await t.run(await values(t, set, list, remarks), { ...ctx, example: false }));
 export async function run({ json, counts, max, save }) {
-  const remarks = [], v = await values(remarks); let list;
-  try { list = items(await tool.run(v, { signal: new AbortController().signal, example: false, progress() {} })); } catch (e) { if (!(e instanceof UserError)) throw e; list = [{ type: 'problem', value: e.message }]; }
+  const remarks = []; let list;
+  try { list = await apply(tool, given, files, undefined, remarks); } catch (e) { if (!(e instanceof UserError)) throw e; list = [{ type: 'problem', value: e.message }]; }
   if (save) list = list.map((x) => (x.type === 'text' && x.name ? { type: 'file', file: file(x.value, x.name) } : x));
   made = list.filter((x) => x.type === 'file').map((x) => x.file);
   const names = uniqueNames(made.map((f) => f.path ?? f.name)), out = made.map((f, i) => ({ name: names[i], size: f.size })), problem = list.some((x) => x.type === 'problem');

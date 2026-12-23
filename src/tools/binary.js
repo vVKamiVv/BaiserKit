@@ -4,6 +4,7 @@ import { bytesOf, fail, file, hex, num, range, size } from '../lib.js';
 import { at, BASE, decode, encode, ENCODINGS, hexPattern, offset, pieces, place, readText, seek } from '../bytes.js';
 import { crc32, md5, sha } from '../hash.js';
 import { unparse } from '../csv.js';
+import { applyPatch, makePatch, patchInfo } from '../vcdiff.js';
 
 const { tool } = group('files');
 const T = (id, name, desc, fields, run, tags, o = {}) => tool(id, name, desc, fields, run, { tags, ...o });
@@ -211,6 +212,18 @@ function arrays(src, order) {
   }
   return out.length ? out : [read('', '', s)];
 }
+/* ---------- patches ---------- */
+T('patch-apply', 'Apply Patch', 'Turn a file into its patched version with an xdelta patch', { f: one('Drop the original file', '*', { hint: 'It stays as it is. You get the patched file as a new one.' }), p: one('Drop the patch', '.xdelta,.xdelta3,.xd3,.vcdiff,.delta') }, async (v, ctx) => {
+  const { from } = await patchInfo(v.p), r = await applyPatch(v.f, v.p, ctx);
+  return r && parts(r, from && from.toLowerCase() !== v.f.name.toLowerCase() ? note(`The patch was made for a file named "${from}".`) : null, r.sure ? null : note('This patch has no check sum, so the app cannot tell if this was the right file.'));
+}, 'xdelta xdelta3 vcdiff delta mod romhack translation update', { go: 'Apply' });
+T('patch-make', 'Make Patch', 'A small xdelta patch with only what changed between two files', { a: one('Drop the original file', '*'), b: one('Drop the changed file', '*') }, async (v, ctx) => {
+  const r = await makePatch(v.a, v.b, ctx), back = r && await applyPatch(v.a, r, ctx);
+  if (!back) return null;
+  if (back.size !== v.b.size) throw new Error('The patch does not give back the changed file.');
+  return parts(r, note(`✓ Tried out: with this patch, "${v.a.name}" becomes "${v.b.name}".`), { 'Patch size': size(r.size), 'Changed file': size(v.b.size) }, 'xdelta3, Delta Patcher and Apply Patch in this app can use it. The names of both files are in it.');
+}, 'xdelta xdelta3 vcdiff diff delta mod romhack translation update release', { go: 'Make the patch' });
+
 T('c-array', 'C Array', 'A file as a C array, or a C array back to the file or text', {
   mode: pick('Do', [['to', 'File to C array'], ['from', 'C array to file']]), f: one('Drop a file', '*', { when: (v) => v.mode === 'to' }), name: text('Name of the array', 'data', { when: (v) => v.mode === 'to' }),
   s: area('C source', 'static const unsigned char hello[] = {\n  0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x21, \'\\n\'\n};', { rows: 8, when: (v) => v.mode === 'from' }), order: pick('Byte order of bigger numbers', ORDER, 'le', { when: (v) => v.mode === 'from' }),

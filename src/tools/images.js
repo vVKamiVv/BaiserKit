@@ -34,6 +34,20 @@ const saved = (a, b) => (b <= a ? `${num((1 - b / a) * 100, 1)}% smaller` : `${n
 const withSizes = (files, out, more) => parts(out, rows(files.map((f, i) => ({ Picture: f.name, Before: size(f.size), After: size(out[i].size), Change: saved(f.size, out[i].size) }))), files.length > 1 ? `${size(sum(files.map((f) => f.size)))} → ${size(sum(out.map((f) => f.size)))}, ${saved(sum(files.map((f) => f.size)), sum(out.map((f) => f.size)))}` : null, more);
 const inside = (c, side) => { const k = side / Math.max(c.width, c.height); return k < 1 ? scaled(c, Math.max(1, c.width * k), Math.max(1, c.height * k)) : c; };
 
+T('image-to-text', 'Text from Pictures', 'Read the words in screenshots, scans and photos, in English or Japanese', {
+  files: many('Drop pictures or scanned PDFs', `${IMG},.pdf`), lang: pick('Language', [['en', 'English'], ['ja', 'Japanese']], 'en', { hint: 'Japanese reads rows from left to right, not columns from top to bottom.' }),
+}, async (v, ctx) => {
+  const { readPicture } = await import('../ocr.js');
+  const list = await each(v.files, ctx, async (f) => {
+    const pages = [];
+    if (ext(f.name) !== 'pdf') pages.push(await readPicture(await open(f), v.lang, ctx));
+    else for await (const p of (await import('../pdf.js')).pictures(f, { dpi: 200 }, ctx)) pages.push(await readPicture(p.canvas, v.lang, ctx));
+    return { f, text: pages.filter(Boolean).join('\n\n') };
+  });
+  if (!list.some((x) => x.text)) return note('No text found.');
+  return code(list.length === 1 ? list[0].text : list.map((x) => `--- ${x.f.name} ---\n${x.text}`).join('\n\n'), `${list.length === 1 ? base(list[0].f.name) : 'text'}.txt`);
+}, 'ocr recognize scan copy japanese kanji jpg to text png to text', { slow: true });
+
 /* ---------- the big ones ---------- */
 screen('photo-editor', 'Photo Editor', 'Crop, light, colour, filters, text, drawing and layers', photoEditor, { accept: IMG, tags: 'edit retouch adjust' });
 screen('screenshot-studio', 'Screenshot Studio', 'Backgrounds, window frames, arrows and blur for screenshots', screenshotStudio, { accept: IMG, tags: 'mockup annotate beautify' });

@@ -1,5 +1,5 @@
 import { catOf, cats, tools } from './registry.js';
-import { h, store } from './lib.js';
+import { btn, fromDisk, h, store } from './lib.js';
 import { accepts, dropped, dropZone, mountForm } from './form.js';
 import './tools/images.js';
 import './tools/frames.js';
@@ -68,7 +68,7 @@ export function toolsFor(files, limit = 23) {
     if (a && a !== '*' && room && files.every((f) => accepts(a, f))) rank.set(t, i < 0 ? 99 : i);
     else if (box) rank.set(t, box.accept ? 100 : 101);
   }
-  const generic = byId(['file-inspector', 'zip-create', 'file-hash', 'encrypt-file']);
+  const generic = byId(['recipes', 'file-inspector', 'zip-create', 'file-hash', 'encrypt-file']);
   return [...new Set([...[...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y)).slice(0, limit), ...generic])];
 }
 function offer(files) {
@@ -93,7 +93,15 @@ function home() {
   if (favs().length) main.append(title('Favourites'), grid(byId(favs())));
   if (recent().length) main.append(title('Recent'), grid(byId(recent().slice(0, 8))));
   main.append(title('Start here'), grid(byId(START)), title('Categories'),
-    h('div', { class: 'routes' }, cats.map((c) => h('a', { class: 'route', href: `#/all/${c.id}` }, h('span', { class: 'k', lang: 'ja', 'aria-hidden': 'true' }, c.kanji), h('strong', {}, c.name), h('span', { class: 'n' }, all.filter((t) => t.cat === c.id).length)))));
+    h('div', { class: 'routes' }, cats.map((c) => h('a', { class: 'route', href: `#/all/${c.id}` }, h('span', { class: 'k', lang: 'ja', 'aria-hidden': 'true' }, c.kanji), h('strong', {}, c.name), h('span', { class: 'n' }, all.filter((t) => t.cat === c.id).length)))),
+    h('div', { id: 'menu' }));
+  drawMenu();
+}
+// The entry in the right-click menu of Windows. Only the packed app can have one, so elsewhere there is no answer.
+async function drawMenu(want) {
+  const on = await window.desk?.menu(want), box = $('menu');
+  if (box && typeof on === 'boolean') box.replaceChildren(title('Open from Windows'), h('p', { class: 'muted' }, on ? 'Right-click a file or folder and choose "Open in BaiserKit". Windows 11 shows it under "Show more options".' : 'Right-click a file or folder, choose BaiserKit, and pick a tool for it. This adds an entry to your Windows menu, for you only.'),
+    btn(on ? 'Take it out of the right-click menu' : 'Add to the right-click menu', () => drawMenu(!on)));
 }
 function listing(cat) {
   const c = cat && catOf(cat);
@@ -164,19 +172,22 @@ function drawHits() {
 }
 function open(t) {
   dlg.close();
+  if (handed?.pick) { handed.pick(t); return; }
   if (handed) pending = handed.files;
   if (location.hash === `#/${t.id}`) route(); else location.hash = `#/${t.id}`;
 }
-// With files, only tools that can take them are listed, and the chosen one starts with them.
-function openSearch(files) {
-  if (dlg.open) return;
-  handed = files && { files, list: toolsFor(files, Infinity) };
-  input.value = ''; input.placeholder = !files ? 'What do you need to do?' : files.length === 1 ? `Use ${files[0].name} in…` : `Use these ${files.length} files in…`;
-  search(); dlg.showModal();
+// With files, only tools that can take them are listed, and the chosen one starts with them. choose: { list, label, pick } gives the tool back instead.
+function openSearch(files, choose) {
+  if (dlg.open && !files) return;
+  handed = choose ?? (files && { files, list: toolsFor(files, Infinity) });
+  input.value = ''; input.placeholder = choose ? choose.label : !files ? 'What do you need to do?' : files.length === 1 ? `Use ${files[0].name} in…` : `Use these ${files.length} files in…`;
+  search(); if (!dlg.open) dlg.showModal();
 }
 function search() { hits = find(input.value, handed?.list); at = 0; drawHits(); }
 input.oninput = search;
 addEventListener('use', (e) => openSearch(e.detail));
+addEventListener('choose', (e) => openSearch(null, e.detail));
+addEventListener('opened', (e) => openSearch(fromDisk(e.detail)));
 input.onkeydown = (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % (hits.length || 1); drawHits(); }
   if (e.key === 'Enter' && hits[at]) { e.preventDefault(); open(hits[at]); }

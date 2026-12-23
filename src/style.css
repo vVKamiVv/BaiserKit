@@ -135,6 +135,10 @@ main > * { max-width: 1500px; margin-inline: auto; }
 .tool-head .fav { margin-left: auto; align-self: start; font-size: 1.5rem; }
 .tool { display: grid; grid-template-columns: minmax(300px, 5fr) minmax(0, 7fr); gap: 1rem; align-items: start; }
 .tool.stack { grid-template-columns: minmax(0, 1fr); }
+.step { display: grid; gap: .8rem; margin: 0; padding: .4rem 1rem 1rem; border: 1px solid var(--line); min-width: 0; }
+.step > .copyrow .muted { flex: 1; }
+.step legend { padding: 0 .4rem; font-weight: 700; color: var(--gold); }
+.tool.stack + div { margin-top: 1rem; }
 .tool.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .out { min-height: 9rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-content: start; }
 .out-head { display: flex; align-items: center; gap: .6rem; }

@@ -1,5 +1,5 @@
-// npm test: opens every tool in the real app with sample files, then checks answers that must be exact.
-// To look at a few tools only: CAT=images,pdf or ID=pdf-merge. V=1 prints every result.
+// npm test (all.js starts this in parts): opens every tool in the real app with sample files, and checks answers that must be exact.
+// To look at a few tools only: CAT=images,pdf or ID=pdf-merge. V=1 prints every result. PART is exact, commands, or a share of the tools such as 2/4.
 // KIT=dist/BaiserKit-win32-x64/BaiserKit.exe tries the commands with the packaged app.
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
@@ -61,11 +61,21 @@ async function commands() {
   return checks;
 }
 
-module.exports = async (win) => {
+// Files as Windows hands them over, one start of the app for each: they come together in the list of tools.
+async function handed(win, open) {
+  const dir = mkdtempSync(path.join(app.getPath('temp'), 'baiserkit-open-')), all = ['a ü.txt', path.join('folder', '日本', 'b.txt')].map((p) => path.join(dir, p));
+  for (const f of all) { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, 'x'); }
+  open([all[0]]); open([path.join(dir, 'folder')]);
+  const got = await win.webContents.executeJavaScript(`new Promise((ok) => { const t = setInterval(() => { if (document.getElementById('search').open) { clearInterval(t); ok([document.getElementById('search-input').placeholder, [...document.querySelectorAll('#search-list strong')].map((x) => x.textContent).includes('Create ZIP'), [...window.diskInput.files].map((f) => f.path ?? f.name)]); } }, 50); setTimeout(() => ok('the list did not open'), 8000); })`);
+  rmSync(dir, { recursive: true, force: true });
+  return { name: 'Files opened from Windows', ok: /these 2 files/.test(got[0]) && got[1] && got[2].join() === 'a ü.txt,folder/日本/b.txt', got: JSON.stringify(got) };
+}
+
+module.exports = async (win, open) => {
   const bad = [], noise = [];
   const report = (name, why) => { bad.push(name); console.log(`FAIL ${name}: ${why}`); };
   const run = (code) => win.webContents.executeJavaScript(code, true);
-  win.webContents.on('console-message', (e) => { if ((e.level === 'error' || e.level === 'warning') && !/willReadFrequently/.test(e.message)) noise.push(`${e.message} (${e.sourceId}:${e.lineNumber})`); });
+  win.webContents.on('console-message', (e) => { if ((e.level === 'error' || e.level === 'warning') && !/willReadFrequently|Estimating resolution|Empty page/.test(e.message)) noise.push(`${e.message} (${e.sourceId}:${e.lineNumber})`); });
   win.webContents.on('render-process-gone', (_e, d) => { console.log(`FAIL The window crashed: ${d.reason}`); app.exit(1); });
   try {
     await new Promise((ok) => { win.webContents.once('did-finish-load', ok); });
@@ -73,8 +83,8 @@ module.exports = async (win) => {
     const all = await run(readFileSync(path.join(__dirname, 'page.js'), 'utf8'));
     noise.splice(0).forEach((n) => report('start', n));
 
-    const only = (k) => process.env[k]?.split(',');
-    const some = only('CAT') || only('ID');
+    const only = (k) => process.env[k]?.split(','), part = process.env.PART, [nth, of] = part?.split('/').map(Number) ?? [];
+    const some = only('CAT') || only('ID') || (part && nth !== 1);
     const want = readFileSync(path.join(__dirname, 'parity.txt'), 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('#'));
     const have = new Set(all.map((t) => t.id));
     if (!some) {
@@ -82,7 +92,7 @@ module.exports = async (win) => {
       want.filter((id) => !have.has(id)).forEach((id) => report(id, 'is missing'));
       all.filter((t) => !want.includes(t.id)).forEach((t) => report(t.id, 'is not in parity.txt'));
     }
-    const list = all.filter((t) => (only('ID') ? only('ID').includes(t.id) : only('CAT') ? only('CAT').includes(t.cat) : true));
+    const list = all.filter((t, i) => (only('ID') ? only('ID').includes(t.id) : only('CAT') ? only('CAT').includes(t.cat) : part ? i % of === nth - 1 : true));
     for (const { id } of list) {
       const t0 = Date.now(), r = await run(`T.open(${JSON.stringify(id)})`).catch((e) => ({ text: '', error: `the test itself failed: ${e.message}` }));
       const odd = r.error || (r.busy && 'did not finish') || (!r.text && !r.files && 'shows nothing') || (/\bundefined\b|\bNaN\b|\[object |Infinity/.test(r.text) && `shows "${r.text.slice(0, 200)}"`);
@@ -90,13 +100,10 @@ module.exports = async (win) => {
       noise.splice(0).forEach((n) => report(id, n));
       if (process.env.V) console.log(`${id} [${Date.now() - t0} ms${r.files ? `, ${r.files} files` : ''}${r.skipped ? ', no sample' : ''}] ${r.text.slice(0, +process.env.LEN || 160).replace(/\n+/g, ' ⏎ ')}`);
     }
-    const exact = path.join(__dirname, 'exact.js');
-    if (!some || process.env.EXACT) {
-      const checks = await run(readFileSync(exact, 'utf8'));
-      checks.push(await quiet(win), ...await commands());
-      checks.filter((c) => !c.ok).forEach((c) => report(c.name, c.got));
-      console.log(`${checks.length} exact checks`);
-    }
+    const checks = [], every = process.env.EXACT || (!some && !part);
+    if (every || part === 'exact') checks.push(...await run(readFileSync(path.join(__dirname, 'exact.js'), 'utf8')));
+    if (every || part === 'commands') checks.push(await handed(win, open), await quiet(win), ...await commands());
+    if (checks.length) { checks.filter((c) => !c.ok).forEach((c) => report(c.name, c.got)); console.log(`${checks.length} exact checks`); }
     console.log(`${list.length} tools opened, ${bad.length} problems`);
   } catch (e) { report('test', e.stack ?? e); }
   app.exit(bad.length ? 1 : 0);

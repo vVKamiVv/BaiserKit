@@ -578,3 +578,8 @@ dtmf-generator
 video-rotate
 video-speed
 video-converter
+recipes
+log-compare
+patch-apply
+patch-make
+image-to-text

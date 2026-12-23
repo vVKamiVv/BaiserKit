@@ -1,8 +1,9 @@
 // BaiserKit without its window: `BaiserKit.exe -- run <tool> …`, or `kit run <tool> …` with kit.cmd.
 // This half finds and writes the files. src/cli.js, inside the page, reads the options and runs the tool.
 const { app } = require('electron');
-const { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, statSync, writeSync } = require('node:fs');
+const { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } = require('node:fs');
 const path = require('node:path');
+const { expand, hand } = require('./disk.js');
 
 const HELP = `BaiserKit on the command line
 
@@ -27,13 +28,7 @@ Exit code: 0 all is well, 1 the tool found or had a problem, 2 the command is wr
 class Wrong extends Error {}
 const put = (to, s) => (s ? new Promise((ok) => { to.write(s.endsWith('\n') ? s : `${s}\n`, ok); }) : null);
 
-// A folder counts with everything below it. Names inside keep the path from that folder on, as they do when it is dropped on the window.
-function expand(p) {
-  const full = path.resolve(p); let s;
-  try { s = statSync(full); } catch { throw new Wrong(`There is no file or folder "${p}".`); }
-  if (!s.isDirectory()) return [{ full, rel: '' }];
-  return readdirSync(full, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => { const f = path.join(e.parentPath, e.name); return { full: f, rel: `${path.basename(full)}/${path.relative(full, f).replaceAll('\\', '/')}` }; });
-}
+const find = (p) => { if (!existsSync(p)) throw new Wrong(`There is no file or folder "${p}".`); return expand(p); };
 // Names can come out of a ZIP, so nothing in them may lead out of the folder or mean a device.
 const safe = (name) => name.split(/[\\/]/).map((s) => s.replace(/[<>:"|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '')).filter(Boolean).map((s) => (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s) ? `_${s}` : s)).join(path.sep) || 'file';
 
@@ -59,13 +54,7 @@ async function start(win, args) {
   };
   if (command !== 'run') { await put(process.stdout, command === 'list' ? await page('list', rest.slice(1).join(' ')) : await page('help', id)); return 0; }
 
-  // The page gets the files through a file input, as real files on the disk, so thousands of big ones do not fill the memory.
-  wc.debugger.attach('1.3');
-  for (const { key, paths } of await page('plan', id, given)) {
-    const files = paths.flatMap(expand), { result } = await wc.debugger.sendCommand('Runtime.evaluate', { expression: "window.cliInput = Object.assign(document.createElement('input'), { type: 'file', multiple: true })" });
-    if (files.length) await wc.debugger.sendCommand('DOM.setFileInputFiles', { files: files.map((f) => f.full), objectId: result.objectId });
-    await page('take', key, files.map((f) => f.rel));
-  }
+  for (const { key, paths } of await page('plan', id, given)) await page('take', key, await hand(wc, paths.flatMap(find)));
   const r = await page('run', { json: own.j, counts: own.c, max: own.m === null ? null : +own.m, save: own.o !== null });
   await put(process.stdout, r.text); await put(process.stderr, r.remarks);
   if (own.o === null) { if (r.files.length) await put(process.stderr, 'Nothing was saved. Add -o <folder> to save.'); return r.problem ? 1 : 0; }

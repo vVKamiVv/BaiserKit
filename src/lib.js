@@ -47,7 +47,7 @@ export class UserError extends Error { name = 'UserError'; }
 export const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif', gif: 'image/gif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml',
   pdf: 'application/pdf', zip: 'application/zip', json: 'application/json', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', html: 'text/html', md: 'text/markdown', css: 'text/css', js: 'text/javascript',
-  wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', m4a: 'audio/mp4', sql: 'application/sql', ts: 'text/plain', yaml: 'text/yaml', xml: 'application/xml',
+  wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', m4a: 'audio/mp4', mp3: 'audio/mpeg', opus: 'audio/ogg', sql: 'application/sql', ts: 'text/plain', yaml: 'text/yaml', xml: 'application/xml',
 };
 export const ext = (name) => (name.match(/\.([^.\\/]+)$/)?.[1] ?? '').toLowerCase();
 export const base = (name) => name.replace(/\.[^.\\/]+$/, '');
@@ -59,6 +59,8 @@ export function save(f, name = f.name || 'file') {
   h('a', { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+// Files that the main process put into the page (disk.js), with their places in the folder they came with.
+export const fromDisk = (paths) => [...window.diskInput.files].map((f, i) => (paths[i] ? Object.assign(f, { path: paths[i] }) : f));
 // Results go on to another tool. app.js asks which one.
 export const handOn = (...files) => dispatchEvent(new CustomEvent('use', { detail: files }));
 export const useBtn = (files, label = 'Use in…', cls = 'btn small') => btn(label, () => handOn(...files()), { class: cls });
