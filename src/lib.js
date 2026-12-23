@@ -30,15 +30,15 @@ export function size(n) {
   return `${i ? n.toFixed(n < 10 ? 2 : 1) : n} ${units[i]}`;
 }
 export const clock = (s) => {
-  const neg = s < 0; s = Math.abs(s);
-  const p = (x) => String(Math.floor(x)).padStart(2, '0');
-  const ms = Math.round((s % 1) * 1000);
-  return `${neg ? '-' : ''}${s >= 3600 ? `${Math.floor(s / 3600)}:` : ''}${p((s % 3600) / 60)}:${p(s % 60)}${ms ? `.${String(ms).padStart(3, '0')}` : ''}`;
+  const t = Math.round(Math.abs(s) * 1000), p = (x, n = 2) => String(Math.floor(x)).padStart(n, '0');
+  return `${s < 0 && t ? '-' : ''}${t >= 3.6e6 ? `${Math.floor(t / 3.6e6)}:` : ''}${p((t % 3.6e6) / 60000)}:${p((t % 60000) / 1000)}${t % 1000 ? `.${p(t % 1000, 3)}` : ''}`;
 };
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 export const sum = (a) => a.reduce((x, y) => x + y, 0);
 export const range = (n, f = (i) => i) => Array.from({ length: n }, (_, i) => f(i));
+// The object's own value, because every object also answers to names such as "toString".
+export const own = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined);
 export const fail = (msg) => { throw new UserError(msg); };
 // Problems with the input, shown as they are. Anything else is a bug and also goes to the console.
 export class UserError extends Error { name = 'UserError'; }
@@ -181,20 +181,18 @@ function ppm(b, name) {
 export async function loadImage(f, svgWidth) {
   if (ext(f.name ?? '') === 'ppm') return ppm(await bytesOf(f), f.name);
   if (f.type === 'image/svg+xml' || ext(f.name ?? '') === 'svg') {
-    const doc = new DOMParser().parseFromString(await f.text(), 'image/svg+xml');
+    const { textOf } = await import('./bytes.js'), doc = new DOMParser().parseFromString(await textOf(f), 'image/svg+xml');
     const root = doc.documentElement;
     if (root.nodeName !== 'svg') fail('This file is not a valid SVG.');
-    const box = (root.getAttribute('viewBox') ?? '').split(/[\s,]+/).map(Number);
-    const w = parseFloat(root.getAttribute('width')) || box[2] || 512;
-    const ht = parseFloat(root.getAttribute('height')) || box[3] || 512;
+    const box = (root.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number), side = (k) => { const x = root.getAttribute(k) ?? ''; return x.includes('%') ? 0 : parseFloat(x); };
+    const w = side('width') || box[2] || 512;
+    const ht = side('height') || box[3] || 512;
     if (!root.hasAttribute('viewBox')) root.setAttribute('viewBox', `0 0 ${w} ${ht}`);
     const outW = Math.round(svgWidth || w);
     const outH = Math.round((outW * ht) / w);
     root.setAttribute('width', outW); root.setAttribute('height', outH);
-    const img = await svgImage(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
-    const c = canvas(outW, outH);
-    c.getContext('2d').drawImage(img, 0, 0, outW, outH);
-    URL.revokeObjectURL(img.src);
+    const c = canvas(outW, outH), img = await svgImage(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+    try { c.getContext('2d').drawImage(img, 0, 0, outW, outH); } finally { URL.revokeObjectURL(img.src); }
     return c;
   }
   let bmp;

@@ -1,5 +1,6 @@
 // CSV Studio: a table you can sort, filter, clean and chart. Every change makes a new table, so undo keeps the old ones.
 import { btn, clamp, fail, file, h, handOn, num, range, regex, reEscape, save, sig, toast } from '../lib.js';
+import { textOf } from '../bytes.js';
 import { accepts, dropZone } from '../form.js';
 import { chart } from '../views.js';
 import { chartOf, column, csvOf, FNS, KINDS, objects, parse, toNum, typed, unparse } from '../csv.js';
@@ -14,15 +15,21 @@ export function filterRows(t, i, op, q) {
   const T = { has: (x) => x.toLowerCase().includes(s), not: (x) => !x.toLowerCase().includes(s), '=': (x) => x.trim().toLowerCase() === s.trim() || (!Number.isNaN(n) && toNum(x) === n), '!=': (x) => !T['='](x), '>': (x) => (Number.isNaN(n) ? order.compare(x, q) > 0 : toNum(x) > n), '<': (x) => (Number.isNaN(n) ? order.compare(x, q) < 0 : toNum(x) < n), empty: (x) => !x.trim(), full: (x) => !!x.trim() };
   return t.rows.filter((r) => T[op](r[i]));
 }
-const isoDate = (x) => { const m = x.trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/); const d = m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3])) : new Date(`${x} UTC`); return Number.isNaN(+d) ? x : d.toISOString().slice(0, 10); };
+// 2025-4-15, 15.4.2025, 4/15/2025 and dates in words. Whatever is no real day, such as 31 February, stays as it is.
+export function isoDate(x) {
+  const s = x.trim(), a = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/), b = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)/), c = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/);
+  const [y, m, day] = (a ? [a[1], a[2], a[3]] : b ? [b[3], b[2], b[1]] : c ? [c[3], c[1], c[2]] : []).map(Number), d = y ? new Date(Date.UTC(y, m - 1, day)) : new Date(/[a-z]/i.test(s) ? `${s} UTC` : NaN);
+  if (Number.isNaN(+d) || (y ? d.getUTCMonth() !== m - 1 : !s.match(/\d+/g)?.some((n) => +n === d.getUTCDate()))) return x;
+  return d.toISOString().slice(0, 10);
+}
 const PER = 200, KEEP = 8;
 
 export function csvStudio(root, { files = [] } = {}) {
   let t = null, past = [], name = 'table', sel = 0, page = 0, sort = null, q = '', filter = { c: 0, op: '', v: '' }, tab = 'column', ask = 0;
   const box = h('div', { class: 'studio' });
   root.append(box);
-  const load = async (text, n) => { try { const p = await parse(text); t = { cols: p.cols, rows: p.rows }; past = []; name = n; sel = 0; page = 0; sort = null; q = ''; filter = { c: 0, op: '', v: '' }; draw(); } catch (e) { start(e.message); } };
-  const read = async (list) => { const f = list.find((x) => accepts('.csv,.tsv,.txt', x)); if (f) load(await f.text(), f.name.replace(/\.\w+$/, '')); else if (list.length) start('CSV Studio opens .csv, .tsv and .txt files.'); };
+  const load = async (text, n) => { try { const p = await parse(text, { all: true }); t = { cols: p.cols, rows: p.rows }; past = []; name = n; sel = 0; page = 0; sort = null; q = ''; filter = { c: 0, op: '', v: '' }; draw(); } catch (e) { start(e.message); } };
+  const read = async (list) => { const f = list.find((x) => accepts('.csv,.tsv,.txt', x)); if (f) { try { load(await textOf(f), f.name.replace(/\.\w+$/, '')); } catch (e) { start(e.message); } } else if (list.length) start('CSV Studio opens .csv, .tsv and .txt files.'); };
   function start(err) {
     const ta = h('textarea', { placeholder: 'Or paste a table here', 'aria-label': 'Paste a table' });
     box.replaceChildren(...[err && h('div', { class: 'error' }, err), dropZone({ label: 'Drop a CSV or TSV file', accept: '.csv,.tsv,.txt', onfiles: read }), ta,
@@ -65,7 +72,7 @@ export function csvStudio(root, { files = [] } = {}) {
       const drop = (rows, w) => change({ cols: t.cols, rows }, `${num(t.rows.length - rows.length)} ${w} removed`);
       return [title('WHOLE TABLE'), h('div', { class: 'bar' }, small('Trim all cells', () => change({ cols: t.cols.map((c) => c.trim()), rows: t.rows.map((r) => r.map((x) => x.trim())) }, 'Trimmed')), small('Remove double rows', () => { const s = new Set(); drop(t.rows.filter((r) => { const k = JSON.stringify(r); return !s.has(k) && s.add(k); }), 'double rows'); }), small('Remove empty rows', () => drop(t.rows.filter((r) => r.some((x) => x.trim())), 'empty rows')), small('Remove empty columns', () => { const keep = t.cols.map((_, i) => t.rows.some((r) => r[i].trim())); if (!keep.some(Boolean)) fail('Every column is empty.'); sort = null; filter = { c: 0, op: '', v: '' }; change({ cols: t.cols.filter((_, i) => keep[i]), rows: t.rows.map((r) => r.filter((_, i) => keep[i])) }, `${keep.filter((k) => !k).length} empty columns removed`); }), small('Keep only the rows shown', () => { const rows = view(); q = ''; filter = { c: 0, op: '', v: '' }; drop(rows, 'rows'); }), small('Keep this order', () => { if (!sort) fail('Click a column name to sort first.'); const rows = sortRows(t.rows, sort.i, sort.dir); sort = null; change({ cols: t.cols, rows }, 'Order kept'); })),
         title('FIND AND REPLACE'), a, b, h('label', { class: 'check' }, re, 'Regular expression'), h('label', { class: 'check' }, only, `Only in "${t.cols[sel]}"`),
-        btn('Replace all', async () => { if (!a.value) return; try { const is = only.checked ? [sel] : range(t.cols.length), flat = t.rows.flatMap((r) => is.map((i) => r[i])); const res = await regex('map', re.checked ? a.value : reEscape(a.value), re.checked ? 'gu' : 'gi', flat, re.checked ? b.value : b.value.replace(/\$/g, '$$$$')); let k = 0, n = 0; const rows = t.rows.map((r) => { const x = [...r]; for (const i of is) { if (res[k] !== x[i]) n++; x[i] = res[k++]; } return x; }); change({ cols: t.cols, rows }, `${num(n)} cells changed`); } catch (e) { toast(e.message); } }, { class: 'btn main small' })];
+        btn('Replace all', async () => { if (!a.value) return; const old = t; try { const is = only.checked ? [sel] : range(t.cols.length), flat = t.rows.flatMap((r) => is.map((i) => r[i])); const res = await regex('map', re.checked ? a.value : reEscape(a.value), re.checked ? 'gu' : 'gi', flat, re.checked ? b.value : b.value.replace(/\$/g, '$$$$')); if (t !== old) fail('The table was changed while this was running, so nothing was replaced.'); let k = 0, n = 0; const rows = t.rows.map((r) => { const x = [...r]; for (const i of is) { if (res[k] !== x[i]) n++; x[i] = res[k++]; } return x; }); change({ cols: t.cols, rows }, `${num(n)} cells changed`); } catch (e) { toast(e.message); } }, { class: 'btn main small' })];
     },
     chart() {
       const o = { kind: 'bar', x: t.cols[0], y: t.cols.find((_, i) => column(t, i).type === 'number') ?? t.cols[0], fn: 'sum' }, out = h('div');

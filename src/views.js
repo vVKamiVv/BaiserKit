@@ -69,11 +69,11 @@ export function chartSvg({ kind, labels = [], series, points, title = '', w = 86
     return `${out.join('')}</svg>`;
   }
   const ys = points ? points.map((p) => p[1]) : series.flatMap((s) => s.values).filter(Number.isFinite);
-  const hi = Math.max(0, ...ys), lo = Math.min(0, ...ys), step = nice((hi - lo) / 5 || 1), top = Math.ceil(hi / step) * step || 1, bot = Math.floor(lo / step) * step;
+  const most = (l) => l.reduce((a, b) => Math.max(a, b)), least = (l) => l.reduce((a, b) => Math.min(a, b)), hi = most([0, ...ys]), lo = least([0, ...ys]), step = nice((hi - lo) / 5 || 1), top = Math.ceil(hi / step) * step || 1, bot = Math.floor(lo / step) * step;
   const y = (v) => T + ih - ((v - bot) / (top - bot)) * ih;
   for (let v = bot; v <= top + step / 1e6; v += step) out.push(`<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="${Math.abs(v) < step / 1e6 ? '#8a8892' : '#e4e1da'}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" fill="#56555d">${short(v)}</text>`);
   if (points) {
-    const xs = points.map((p) => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs), x = (v) => L + ((v - x0) / (x1 - x0 || 1)) * iw;
+    const xs = points.map((p) => p[0]), x0 = least(xs), x1 = most(xs), x = (v) => L + ((v - x0) / (x1 - x0 || 1)) * iw;
     for (let i = 0; i <= 5; i++) { const v = x0 + ((x1 - x0) * i) / 5; out.push(`<text x="${x(v)}" y="${T + ih + 20}" text-anchor="middle" fill="#56555d">${short(v)}</text>`); }
     points.slice(0, 5000).forEach((p) => out.push(`<circle cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="4" fill="${COLORS[0]}" fill-opacity=".65"><title>${num(p[0])}, ${num(p[1])}</title></circle>`));
     return `${out.join('')}</svg>`;
@@ -103,7 +103,7 @@ export function chart(spec) {
     const { loadImage, encode } = await import('./lib.js');
     save(await encode(await loadImage(file(svg, 'chart.svg'), (spec.w ?? 860) * 2), 'png', 100, 'chart'));
   };
-  return h('div', { class: 'field' }, el, h('div', { class: 'copyrow' }, btn('Save PNG', png, { class: 'btn small' }), btn('Save SVG', () => save(file(svg, 'chart.svg')), { class: 'btn small' })));
+  return h('div', { class: 'field' }, el, spec.note && h('small', { class: 'muted' }, spec.note), h('div', { class: 'copyrow' }, btn('Save PNG', png, { class: 'btn small' }), btn('Save SVG', () => save(file(svg, 'chart.svg')), { class: 'btn small' })));
 }
 
 /* ---------- CSS generator preview ---------- */

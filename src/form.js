@@ -1,5 +1,6 @@
 // Draws any tool from its definition: fields on one side, live result on the other.
-import { btn, clamp, clock, copy, ext, file as makeFile, h, num, openPdf, pageList, renderPage, save, size, textBar, useBtn, UserError, zip } from './lib.js';
+import { btn, clamp, clock, copy, ext, file as makeFile, h, num, openPdf, own, pageList, renderPage, save, size, textBar, toast, useBtn, UserError, zip } from './lib.js';
+import { textOf } from './bytes.js';
 
 export function accepts(accept, f) {
   return accept.split(',').some((a) => {
@@ -44,7 +45,7 @@ const makers = {
   },
   area: (d, on) => {
     const a = h('textarea', { placeholder: d.ex, spellcheck: false, rows: d.rows ?? 9, value: d.def ?? '', oninput: on });
-    const load = async (f) => { a.value = await f.text(); on(); };
+    const load = async (f) => { try { a.value = await textOf(f); } catch (e) { toast(e.message); } on(); };
     const input = h('input', { type: 'file', hidden: true, accept: d.accept, onchange: () => { if (input.files[0]) load(input.files[0]); input.value = ''; } });
     a.addEventListener('dragover', (e) => { e.preventDefault(); a.classList.add('drag'); });
     a.addEventListener('dragleave', () => a.classList.remove('drag'));
@@ -316,10 +317,10 @@ const cell = (v) => (v === null || v === undefined ? '' : typeof v === 'number' 
 export function table(list, { wrap, limit = 500, name = 'table' } = {}) {
   if (!list.length) return h('div', { class: 'empty' }, 'Nothing found.');
   const cols = [...new Set(list.slice(0, 200).flatMap((r) => Object.keys(r)))];
-  const text = () => [cols, ...list.map((r) => cols.map((c) => r[c]))].map((r) => r.map((x) => cell(x).replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
+  const text = () => [cols, ...list.map((r) => cols.map((c) => own(r, c)))].map((r) => r.map((x) => cell(x).replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
   return h('div', {}, h('div', { class: 'table-wrap', tabIndex: 0 }, h('table', { class: `table${wrap ? ' wrap' : ''}` },
     h('thead', {}, h('tr', {}, cols.map((c) => h('th', {}, c)))),
-    h('tbody', {}, list.slice(0, limit).map((r) => h('tr', {}, cols.map((c) => h('td', { title: wrap ? null : cell(r[c]) }, r[c] instanceof Node ? r[c] : cell(r[c]))))))),
+    h('tbody', {}, list.slice(0, limit).map((r) => h('tr', {}, cols.map((c) => { const x = own(r, c); return h('td', { title: wrap ? null : cell(x) }, x instanceof Node ? x : cell(x)); }))))),
   ), h('div', { class: 'copyrow', style: { marginTop: '.4rem' } }, btn('Copy table', () => copy(text()), { class: 'btn small' }), list.length > limit && h('small', { class: 'muted' }, `Showing ${limit} of ${num(list.length)} rows. Copy gives you all of them.`)));
 }
 const textBlock = (value, name = 'result.txt', isBig) => h('div', { class: 'field' },

@@ -73,7 +73,7 @@ function po(t) {
 // The texts of one file as [{ at, text, key }], in its order.
 async function units(f, col) {
   const { text: t } = await read(f), e = ext(f.name);
-  if (TABLE.test(e)) { const r = await parse(t), i = r.cols.indexOf(col); return r.rows.map((x, n) => ({ at: `row ${n + 2}`, text: x[i < 0 ? 0 : i] ?? '' })); }
+  if (TABLE.test(e)) { const r = await parse(t), i = r.cols.indexOf(col); return r.rows.map((x, n) => ({ at: `row ${r.lines[n]}`, text: x[i < 0 ? 0 : i] ?? '' })); }
   if (e === 'json' || e === 'yml' || e === 'yaml') { const d = e === 'json' ? parseJson(t) : await yamlToJson(t); return Object.entries(flatten(d)).filter(([, x]) => typeof x === 'string').map(([key, x]) => ({ at: key, key, text: x })); }
   if (PAIRS.test(e)) { let head = ''; return t.split(/\r?\n/).flatMap((l) => { const h = l.match(/^\s*\[(.+)\]\s*$/); if (h) { head = `${h[1]}.`; return []; } const m = l.trim().match(/^(?![#;!]|\/\/)("(?:[^"\\]|\\.)*"\s*|[^=:]+)[=:](.*)$/), k = m && head + m[1].trimEnd(); return m ? [{ at: k, key: k, text: m[2].trim().replace(/;$/, '').trimEnd().replace(/^"(.*)"$/, '$1') }] : []; }); }
   if (SUBS.test(e)) return cuesOf(readSubs(t)).map((c, i) => ({ at: `subtitle ${i + 1}`, text: c.text, shape: c.from.toFixed(1) }));

@@ -1,5 +1,6 @@
 // JSON Studio: an editor on the left, a view of the same data on the right.
 import { btn, copy, file, h, num, save, store, toast, useBtn } from '../lib.js';
+import { textOf } from '../bytes.js';
 import { codeView } from '../views.js';
 import { objects, parse, typed } from '../csv.js';
 import { flatten, jsonError, jsonPath, jsonTree, kind, parseJson, schemaOf, sortKeys, typescript, unflatten } from '../json.js';
@@ -7,7 +8,7 @@ import { table } from '../form.js';
 
 const START = '{\n  "shop": "Corner Books",\n  "open": true,\n  "books": [\n    { "title": "Tea and Ink", "price": 8.5, "tags": ["calm", "short"] },\n    { "title": "Star Maps", "price": 23, "tags": ["space"] }\n  ]\n}';
 export function jsonStudio(root, { files = [] } = {}) {
-  let tab = 'tree', timer = 0, past = [];
+  let tab = 'tree', timer = 0, past = [], turn = 0;
   const ta = h('textarea', { spellcheck: false, value: store.get('json-draft', START), 'aria-label': 'JSON', style: { minHeight: '66vh' } });
   const status = h('span', { class: 'mono muted', role: 'status' });
   const out = h('div', { style: { minWidth: 0 } });
@@ -21,21 +22,21 @@ export function jsonStudio(root, { files = [] } = {}) {
     csv: async (d) => codeView(await (await import('../tools/data.js')).jsonToCsv(d), 'plaintext', 'data.csv'),
   };
   const draw = async () => {
-    const e = jsonError(ta.value);
+    const mine = ++turn, e = jsonError(ta.value);
     status.textContent = e ? `Line ${e.line}, character ${e.col}: ${e.msg}` : `Valid · ${num(ta.value.length)} characters`;
     status.style.color = e ? 'var(--bad)' : 'var(--good)';
     if (e) return;
-    let d = JSON.parse(ta.value);
     try {
+      let d = parseJson(ta.value);
       if (ta.value.length < 2_000_000) store.set('json-draft', ta.value);
       if (q.value.startsWith('$')) { const r = jsonPath(d, q.value); status.textContent += ` · ${r.length} found`; d = r.map((x) => x.value); }
-      out.replaceChildren(await views[tab](d));
-    } catch (err) { out.replaceChildren(h('div', { class: 'error' }, err.message)); }
+      const el = await views[tab](d); if (mine === turn) out.replaceChildren(el);
+    } catch (err) { if (mine === turn) out.replaceChildren(h('div', { class: 'error' }, err.message)); }
   };
   const later = () => { clearTimeout(timer); timer = setTimeout(draw, 250); };
   const put = (s) => { past.push(ta.value); if (past.length > 30) past.shift(); ta.value = s; draw(); };
   const on = (f, indent = 2) => () => { try { put(JSON.stringify(f(parseJson(ta.value)), null, indent)); } catch (e) { toast(e.message.split('\n')[0]); } };
-  const read = async (f) => { try { const s = await f.text(); put(/\.(csv|tsv)$/i.test(f.name) ? JSON.stringify(objects(await parse(s), typed), null, 2) : s); } catch (e) { toast(e.message); } };
+  const read = async (f) => { try { const s = await textOf(f); put(/\.(csv|tsv)$/i.test(f.name) ? JSON.stringify(objects(await parse(s), typed), null, 2) : s); } catch (e) { toast(e.message); } };
   const input = h('input', { type: 'file', hidden: true, accept: '.json,.csv,.tsv,.txt', onchange: () => { if (input.files[0]) read(input.files[0]); input.value = ''; } });
   ta.ondragover = (e) => e.preventDefault();
   ta.ondrop = (e) => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); e.stopPropagation(); read(f); } };

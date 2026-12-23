@@ -2,7 +2,7 @@
 import { AUD, check, color, group, many, note, numb, one, parts, pick, rects, rows, slide, span, stage, text, tools, VID } from '../registry.js';
 import { audioBuffer, base, btn, bytesOf, canvas, clamp, clock, clone, decodeAudio, encode, ext, fail, file, gif, num, range, save, size, sum, wav } from '../lib.js';
 import { db, drawSpectrum, drawWave, faster, loudness, peak, pieces, pitch, reread, rms, stretch, toChannels } from '../sound.js';
-import { readText } from '../bytes.js';
+import { textOf } from '../bytes.js';
 import { FONTS } from '../fx.js';
 import { findLoops, tagLoop, wavLoop } from '../loops.js';
 import { cuesOf, drawSubs, KINDS as SUBS, readSubs, steps, writeSubs } from '../subtitles.js';
@@ -357,7 +357,7 @@ V('video-speed', 'Change Video Speed', 'Slow motion or time-lapse', { x: slide('
 }, 'slow motion fast forward timelapse', { go: 'Change the speed' });
 
 /* ---------- subtitles ---------- */
-const SUB = '.srt,.vtt,.ass,.ssa', subsOf = async (f) => readSubs(readText(await bytesOf(f))?.text ?? fail(`"${f.name}" is not a text file.`));
+const SUB = '.srt,.vtt,.ass,.ssa', subsOf = async (f) => readSubs(await textOf(f));
 tool('subtitle-converter', 'Subtitle Converter', 'SRT, VTT and ASS into each other, and the timing moved or stretched', {
   f: many('Drop subtitles', SUB), to: pick('Save as', [['same', 'The same format'], ...Object.entries(SUBS)], 'srt'),
   how: pick('Timing', [['keep', 'As it is'], ['shift', 'Move it'], ['fit', 'Fit the first and the last line']]), by: numb('Move by (seconds)', 1, { when: (v) => v.how === 'shift', hint: 'A minus makes the subtitles come earlier.' }),

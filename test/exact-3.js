@@ -148,6 +148,44 @@
       root.replaceChildren(); asked.length = 0; leave = R.voiceRecorder(root); for (let i = 0; i < 40 && !press('Start') && !asked.length; i++) await T.wait(50); press('Start'); await is('A recorder starts once', asked.length, 1); leave(); await allow(); await is('A recorder that was left', on(), 0);
     } finally { md.getUserMedia = real; asked.forEach((x) => x.s.getTracks().forEach((t) => t.stop())); root.remove(); }
   }
+  /* ---------- JSON and tables ---------- */
+  {
+    const J = await import('/json.js'), C = await import('/csv.js'), D = await import('/tools/data.js'), { isoDate, filterRows } = await import('/studios/csv.js'), { chartSvg } = await import('/views.js'), long = '{"id":9007199254740993,"n":1e500,"d":0.1000,"k":12345678901234567890}';
+    await says('Long numbers keep their digits', 'json-minifier', { json: long }, '{"id":9007199254740993,"n":1e500,"d":0.1,"k":12345678901234567890}');
+    await is('Long numbers in every view', [J.typescript(J.parseJson(long)).match(/number/g).length, J.schemaOf(J.parseJson(long)).properties.id.type, J.jsonTree(J.parseJson('9007199254740993')).textContent].join(), '4,integer,9007199254740993');
+    await says('Two long numbers differ', 'json-diff', { a: '[9007199254740993]', b: '[9007199254740992]', sort: true }, '9007199254740993');
+    await says('Long numbers in SQL', 'json-to-sql', { json: '[{"id":9007199254740993,"toString":"x"},{"id":1}]', table: 't', q: '', create: true }, 'BIGINT', "(9007199254740993, 'x')", '(1, NULL)');
+    await is('Long numbers in YAML and back', JSON.stringify(await D.yamlToJson(await D.jsonToYaml(J.parseJson('{"id":9007199254740993,"f":0.12345678901234567891,"t":"12"}')))).replace(/0\.1\d+/, 'f'), '{"id":9007199254740993,"f":f,"t":"12"}');
+    await is('JSON with a byte order mark', [J.jsonError('\ufeff{"a":1}'), J.parseJson('\ufeff{"a":1}').a].join(), ',1');
+    for (const [name, s] of [['deep lists', '['.repeat(2e5)], ['deep lists that are closed', '['.repeat(2e4) + ']'.repeat(2e4)]]) await is(`JSON of ${name}`, await quick(`JSON of ${name}`, () => J.parseJson(s)), 'refused');
+    await is('JSON with many escapes', await quick('JSON with many escapes', () => J.jsonError(`["${'\\u00e9'.repeat(3e5)}"]`)), null);
+    await is('A number of 1000 digits', J.jsonError(`[${'1'.repeat(1000)}]`), null);
+    const path = (d, p) => J.jsonPath(d, p).map((x) => x.value).join();
+    await is('JSONPath words that end in i', path(['Miami', 'miam', 'x'], '$[?(@ =~ "Miami")]') + path(['Tea', 'ink'], '$[?(@ =~ /TEA/i)]'), 'MiamiTea');
+    await is('JSONPath with && in quotes', path(['Tea && Ink', 'a || b'], '$[?(@ == "Tea && Ink" || @ == \'a || b\')]'), 'Tea && Ink,a || b');
+    await says('Names that every object knows', 'json-diff', { a: '{"toString":"hello"}', b: '{}', sort: false }, 'Removed');
+    await is('Types of such names', J.typescript([{ toString: 'a' }, {}]).includes('toString?: string;'), true); await is('A table of such names', await D.jsonToCsv([{ toString: 'a' }, { b: 1 }]), 'toString,b\na,\n,1');
+    for (const x of [{ 'a[0]': 1, 'a.foo': 2 }, { 'a.b': 1, a: 5 }, { 'a.b': 1, a: { c: 1 } }]) await refuses(`Paths that don't fit: ${JSON.stringify(x)}`, () => J.unflatten(x));
+    await refuses('Two values with one path', () => J.flatten({ 'a.b': 1, a: { b: 2 } })); await is('Flat and back', JSON.stringify(J.unflatten(J.flatten({ a: [{ b: 1 }, []], c: {} }))), '{"a":[{"b":1},[]],"c":{}}');
+
+    await says('Empty rows are found', 'csv-validator', { csv: 'a,b,c\n,,\n\n1,"x\ny",3\n4,5\n' }, '"Line":2,"Problem":"Nothing but empty', '"Line":3,"Problem":"An empty line"', '"Line":6,"Problem":"2 columns instead of 3"');
+    const clean = { trim: false, dup: false, empty: false, ecol: false, names: false, gaps: '' };
+    await says('Empty rows stay unless asked', 'csv-cleaner', { ...clean, csv: 'a,b\n1,2\n\n,\n3,4\n' }, 'a,b\n1,2\n,\n,\n3,4', '0 rows removed'); await says('Empty rows go when asked', 'csv-cleaner', { ...clean, empty: true, csv: 'a,b\n1,2\n\n,\n3,4\n' }, 'a,b\n1,2\n3,4', '2 rows removed');
+    await refuses('A quote that is never closed', () => C.parse('a,b\n1,"broken\n2,3\n4,5')); await refuses('A quote that swallows a line', () => C.parse('a,b\n"5" pipe,3\n1,"x"\n')); await is('A quote that does no harm', (await C.parse('a,b\n"5" pipe",3')).rows[0].join('|'), '5" pipe|3');
+    await is('Columns are found past blank lines', (await C.parse('a;b\n\n\n1;2\n\n;\n')).rows.join('|'), '1,2');
+    const odd = 'name,note\n"Smith, J","said ""hi""\nthen left"\nAda,x'; const pad = (await filesOf(await call('csv-formatter', { csv: odd, mode: 'pad' })))[0], padded = pad ? await pad.text() : (await call('csv-formatter', { csv: odd, mode: 'pad' })).value;
+    await is('Lined up columns can be read again', JSON.stringify((await C.parse(padded)).rows.map((r) => r.map((x) => x.trim()))), JSON.stringify([['Smith, J', 'said "hi"\nthen left'], ['Ada', 'x']]));
+    await is('Numbers in tables', ['1e500', '9007199254740993', '1234567890123456', '9,007,199,254,740,993', '1.5'].map((x) => `${C.toNum(x)} ${typeof C.typed(x)}`).join(), 'NaN string,NaN string,1234567890123456 number,NaN string,1.5 number');
+    await is('A filter on a long number', filterRows({ rows: [['9007199254740993'], ['9007199254740992']] }, 0, '=', '9007199254740993').join(), '9007199254740993');
+    await is('Dates in tables', ['2025-02-31', '1234', '15.04.2025', '4/5/2025', '2/30/2025', '3 April 2025', '31 Feb 2025', 'tea', '2025-3-1T10:00'].map(isoDate).join(), '2025-02-31,1234,2025-04-15,2025-04-05,2/30/2025,2025-04-03,31 Feb 2025,tea,2025-03-01');
+    const many = { cols: ['k', 'n'], rows: L.range(24, (i) => [`c${i}`, '1']) }, pie = C.chartOf(many, { kind: 'pie', x: 'k', y: 'n' }); await is('A pie with many parts', [pie.labels.length, pie.labels.at(-1), pie.series[0].values.at(-1), chartSvg(pie).includes('54.2%')].join(), '12,Other (13),13,true');
+    await is('Bars that were left out', C.chartOf({ ...many, rows: L.range(54, (i) => [`c${i}`, `${i}`]) }, { kind: 'bar', x: 'k', y: 'n' }).note, 'The 30 biggest of 54');
+    await is('A chart of 300,000 points', (await quick('A chart of 300,000 points', () => chartSvg({ kind: 'scatter', points: L.range(3e5, (i) => [i, i % 7]) }))).startsWith('<svg'), true);
+    await is('Times that round up', [59.9999, 3599.9996, 61.5, -2, 0].map(L.clock).join(), '01:00,1:00:00,01:01.500,-00:02,00:00');
+    const enc = (s, how) => { const u = new Uint8Array(s.length * 2 + 2), d = new DataView(u.buffer); d.setUint16(0, 0xfeff, how); [...s].forEach((c, i) => d.setUint16(2 + i * 2, c.charCodeAt(0), how)); return u; }, { textOf } = await import('/bytes.js');
+    await is('Text files of other programs', [await textOf(L.file(enc('né,日本', true), 'a.csv')), await textOf(L.file(enc('né,日本', false), 'a.csv')), await textOf(L.file(new Uint8Array([99, 97, 102, 233, 32, 98, 97, 114]), 'a.txt'))].join('|'), 'né,日本|né,日本|café bar'); await refuses('A picture as text', async () => textOf(await sample('png')));
+    const wide = await L.loadImage(L.svgFile('<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox=" 0 0 800 400"/>', 'a.svg')); await is('An SVG as wide as its page', `${wide.width}×${wide.height}`, '800×400');
+  }
 
   return out;
 })();

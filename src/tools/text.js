@@ -1,5 +1,6 @@
 import { area, check, code, group, html, numb, parts, pick, rows, slide, text } from '../registry.js';
-import { btn, copy, esc, fail, file, h, htmlToPdf, markdown, num, range, reEscape, regex, save, shuffle, store } from '../lib.js';
+import { btn, copy, esc, fail, file, h, htmlToPdf, markdown, num, range, reEscape, regex, save, shuffle, store, toast } from '../lib.js';
+import { textOf } from '../bytes.js';
 import { codeView, diffView } from '../views.js';
 
 const { tool, screen } = group('text');
@@ -154,15 +155,16 @@ screen('markdown-editor', 'Markdown Editor', 'Write Markdown with a live preview
   const ta = h('textarea', { 'aria-label': 'Markdown', style: { minHeight: '72vh' }, value: store.get('md-draft', MD) });
   let n = 0;
   const draw = async () => { const mine = ++n; store.set('md-draft', ta.value); const out = await markdown(ta.value); if (mine === n) prev.innerHTML = out; };
+  const read = async (f) => { try { ta.value = await textOf(f); } catch (e) { toast(e.message); } draw(); };
   const wrap = (a, b = a, ph = 'text') => { const { selectionStart: s, selectionEnd: e } = ta; const sel = ta.value.slice(s, e) || ph; ta.setRangeText(a + sel + b, s, e, 'end'); ta.setSelectionRange(s + a.length, s + a.length + sel.length); ta.focus(); draw(); };
   const line = (p) => { const s = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1; const e = ta.selectionEnd; ta.setRangeText(ta.value.slice(s, e).split('\n').map((l) => p + l).join('\n'), s, e, 'end'); ta.focus(); draw(); };
   const S = { class: 'btn small' };
   ta.oninput = draw;
   ta.onkeydown = (e) => { if (e.ctrlKey && (e.key === 'b' || e.key === 'i')) { e.preventDefault(); wrap(e.key === 'b' ? '**' : '_'); } };
-  const open = h('input', { type: 'file', accept: '.md,.markdown,.txt', hidden: true, onchange: async () => { if (open.files[0]) { ta.value = await open.files[0].text(); draw(); } open.value = ''; } });
+  const open = h('input', { type: 'file', accept: '.md,.markdown,.txt', hidden: true, onchange: async () => { if (open.files[0]) { await read(open.files[0]); } open.value = ''; } });
   root.append(h('div', { class: 'studio' }, h('div', { class: 'bar' }, btn('B', () => wrap('**'), { ...S, 'aria-label': 'Bold' }), btn('I', () => wrap('_'), { ...S, 'aria-label': 'Italic' }), btn('H', () => line('## '), { ...S, 'aria-label': 'Heading' }), btn('List', () => line('- '), S), btn('Quote', () => line('> '), S), btn('Code', () => wrap('`'), S), btn('Link', () => wrap('[', '](https://)'), S), h('span', { class: 'sep' }),
     btn('Open', () => open.click(), S), btn('Save .md', () => save(file(ta.value, 'notes.md')), { class: 'btn main small' }), btn('Save HTML', async () => save(file(`<!doctype html><meta charset="utf-8"><title>Notes</title>\n${await markdown(ta.value)}`, 'notes.html')), S), btn('Save PDF', async () => save(await htmlToPdf(await markdown(ta.value), 'notes.pdf', { css: 'th,td{border:1px solid #ccc;padding:4px 8px}' })), S), btn('Copy HTML', async () => copy(await markdown(ta.value)), S), open), h('div', { class: 'half' }, ta, prev)));
-  if (files?.[0]) files[0].text().then((s) => { ta.value = s; draw(); }); else draw();
+  if (files?.[0]) read(files[0]); else draw();
 }, { accept: '.md,.markdown,.txt', tags: 'md write' });
 T('markdown-preview', 'Markdown Preview', 'Render a Markdown file the full width of the window', async (s) => html(await markdown(s)), MD, {}, { layout: 'stack' });
 T('markdown-to-html', 'Markdown to HTML', 'Convert Markdown to clean HTML', async (s) => codeView(await markdown(s), 'xml', 'page.html'), MD);

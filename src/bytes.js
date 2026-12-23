@@ -1,5 +1,5 @@
 // Bytes: text encodings that the browser can read but not write, searching files of any size, and lining up two files.
-import { fail, range, utf8 } from './lib.js';
+import { bytesOf, fail, range, utf8 } from './lib.js';
 import { text as field } from './registry.js';
 
 /* ---------- encodings ---------- */
@@ -66,6 +66,8 @@ export function likely(s) {
 }
 const BOMS = [['utf-8', [0xef, 0xbb, 0xbf]], ['utf-16le', [0xff, 0xfe]], ['utf-16be', [0xfe, 0xff]]];
 export const bomOf = (enc) => Uint8Array.from(BOMS.find(([e]) => e === enc)?.[1] ?? []);
+// The text of a file in whatever encoding it has.
+export const textOf = async (f) => readText(await bytesOf(f))?.text ?? fail(`"${f.name}" is not a text file.`);
 // Gives { text, enc, bom, sure } or null for a file that is no text. `sure` is false where the encoding is a guess.
 export function readText(b, enc = 'auto') {
   const mark = BOMS.find(([e, m]) => (enc === 'auto' || enc === e) && m.every((x, i) => b[i] === x));

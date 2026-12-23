@@ -1,7 +1,7 @@
 // Tools for a project folder and its releases. Imported by app.js.
 import { area, check, code, group, many, note, numb, one, parts, pick, rows, text } from '../registry.js';
 import { bad, bytesOf, ext, fail, file, hex, num, reEscape, size, sum, tick, utf8 } from '../lib.js';
-import { bomOf, decode, encode, encodingName, pieces, readText, sameBytes } from '../bytes.js';
+import { bomOf, decode, encode, encodingName, pieces, readText, sameBytes, textOf } from '../bytes.js';
 import { sha } from '../hash.js';
 import { entries, sniff, unpack } from './files.js';
 
@@ -78,7 +78,7 @@ T('log-compare', 'Log Compare', 'Two logs of the same run: which events are miss
   let re; try { re = new RegExp(v.re, 'iu'); } catch (e) { fail(`The regular expression does not work. ${e.message}`); }
   if (!/\(\?<time>/.test(v.re) || !/\(\?<event>/.test(v.re)) fail('The regular expression needs both (?<time>…) and (?<event>…).');
   const read = async (f) => {
-    const l = (readText(await bytesOf(f))?.text ?? fail(`"${f.name}" is not a text file.`)).split(/\r?\n/), list = l.flatMap((x, i) => {
+    const l = (await textOf(f)).split(/\r?\n/), list = l.flatMap((x, i) => {
       const g = x.match(re)?.groups, t = g?.time ? seconds(g.time, v.unit) : NaN, name = g?.event?.trim();
       return name && !Number.isNaN(t) ? [{ line: i + 1, t, name, key: v.loose ? name.replace(/0x[\da-f]+|\d+(?:\.\d+)?/gi, '#') : name }] : [];
     });
