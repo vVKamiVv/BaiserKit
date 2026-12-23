@@ -75,7 +75,9 @@ async function commands() {
   await says('a result for the window only', ['run', 'font-pairing', '--b', 'abc'], 1, (r) => /only in the window/.test(r.err));
   writeFileSync(at('old.txt'), Buffer.from('Tee über Öl\r\nzwei', 'latin1'));
   await says('a text in another encoding', ['run', 'reverse-lines', 'old.txt'], 0, (r) => /^zwei\r?\nTee über Öl$/.test(r.out));
-  if (process.env.KIT) checks.push(await new Promise((ok) => { execFile('cmd.exe', ['/d', '/c', path.join(path.dirname(exe), 'kit.cmd'), 'run', 'hash-generator', '--text', 'abc'], { cwd: dir }, (e, out) => ok({ name: 'Command: kit.cmd', ok: !e && /ba7816bf8f01cfea/.test(out), got: String(e ?? out) })); }));
+  // The second one: with this set, an Electron app is a plain Node that runs any script.
+  if (process.env.KIT) for (const [name, prog, a, env] of [['kit.cmd', 'cmd.exe', ['/d', '/c', path.join(path.dirname(exe), 'kit.cmd')], {}], ['no use as Node', exe, ['--'], { ELECTRON_RUN_AS_NODE: '1' }]])
+    checks.push(await new Promise((ok) => { execFile(prog, [...a, 'run', 'hash-generator', '--text', 'abc'], { cwd: dir, env: { ...process.env, ...env } }, (e, out) => ok({ name: `Command: ${name}`, ok: !e && /ba7816bf8f01cfea/.test(out), got: String(e ?? out) })); }));
   await says('a checksum list saved as a file', ['run', 'file-hash', 'release', '-o', 'sums'], 0, () => /^[0-9a-f]{64} {2}app\.toml$/m.test(readFileSync(at('sums', 'SHA256SUMS.txt'), 'utf8')));
   await says('the version of a real program', ['run', 'program-inspector', process.execPath], 0, (r) => r.out.includes(`Version number: ${process.versions.electron}.0`) && /^ffmpeg\.dll\t.*come with the program/m.test(r.out));
   rmSync(dir, { recursive: true, force: true });
