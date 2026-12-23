@@ -1,0 +1,152 @@
+const { app, BrowserWindow, desktopCapturer, ipcMain, Menu, net, protocol, session } = require('electron');
+const { createHash, randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { promisify } = require('node:util');
+const { brotliDecompress } = require('node:zlib');
+
+const SMOKE = !app.isPackaged && process.argv.includes('--smoke');
+const SRC = path.join(__dirname, 'src');
+const LIB = path.join(__dirname, 'node_modules');
+// The test must not touch the user's favourites and drafts.
+if (SMOKE) app.setPath('userData', path.join(app.getPath('temp'), 'baiserkit-test'));
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
+// Two locks on "nothing leaves this PC": no name resolves, and onBeforeRequest below refuses every non-app URL.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+// Without this a timer in a minimised window can ring up to a minute late.
+app.commandLine.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+if (SMOKE) app.commandLine.appendSwitch('use-fake-device-for-media-stream'); // tests must not switch on the real camera
+
+const importMap = readFileSync(path.join(SRC, 'index.html'), 'utf8').match(/<script type="importmap">([\s\S]*?)<\/script>/)[1];
+const importHash = createHash('sha256').update(importMap.replace(/\r\n/g, '\n')).digest('base64');
+const CSP = {
+  kit: [
+    "default-src 'self'",
+    `script-src 'self' 'wasm-unsafe-eval' 'sha256-${importHash}'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' blob: data:",
+    "media-src 'self' blob: data:",
+    "font-src 'self' blob: data:",
+    "connect-src 'self' blob: data:",
+    "worker-src 'self' blob:",
+    'frame-src app://play app://print',
+    "object-src 'none'",
+    "base-uri 'none'",
+  ].join('; '),
+  // Playgrounds run the user's own code here: a different origin with no access to the app.
+  play: "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:",
+  print: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data: app://kit",
+};
+
+const printJobs = new Map();
+const reply = (body, type, csp) => new Response(body, {
+  headers: { 'content-type': type, 'content-security-policy': csp, 'x-content-type-options': 'nosniff' },
+});
+
+async function serve(req) {
+  const url = new URL(req.url);
+  if (url.host === 'print') {
+    const html = printJobs.get(url.pathname.slice(1));
+    return html === undefined ? new Response('Not found', { status: 404 }) : reply(html, 'text/html; charset=utf-8', CSP.print);
+  }
+  if (url.host === 'play') return reply(readFileSync(path.join(SRC, 'play.html')), 'text/html; charset=utf-8', CSP.play);
+  if (url.host !== 'kit') return new Response('Not found', { status: 404 });
+
+  const rel = decodeURIComponent(url.pathname);
+  const [root, sub] = rel.startsWith('/lib/') ? [LIB, rel.slice(5)] : [SRC, rel === '/' ? 'index.html' : rel.slice(1)];
+  const file = path.resolve(root, sub);
+  if (!file.startsWith(root + path.sep)) return new Response('Forbidden', { status: 403 });
+  try {
+    const res = await net.fetch(pathToFileURL(file).href);
+    const headers = new Headers(res.headers);
+    if (/\.m?js$/.test(file)) headers.set('content-type', 'text/javascript; charset=utf-8');
+    if (file.endsWith('.wasm')) headers.set('content-type', 'application/wasm');
+    if (file.endsWith('.html')) headers.set('content-security-policy', CSP.kit);
+    headers.set('access-control-allow-origin', 'app://kit');
+    return new Response(res.body, { status: res.status, headers });
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+}
+
+const isKit = (url) => typeof url === 'string' && url.startsWith('app://kit/');
+const ALLOWED = new Set(['media', 'display-capture', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'local-fonts']);
+
+function lockDown(ses) {
+  ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(app|blob|data|devtools|file):/.test(d.url) }));
+  ses.setPermissionRequestHandler((_wc, perm, cb, d) => cb(ALLOWED.has(perm) && isKit(d.requestingUrl)));
+  ses.setPermissionCheckHandler((_wc, perm, origin) => ALLOWED.has(perm) && isKit(origin.replace(/\/?$/, '/')));
+}
+
+let win;
+let captureSource = null;
+
+const fromKit = (fn) => (e, ...args) => {
+  if (!isKit(e.senderFrame?.url)) throw new Error('Refused');
+  return fn(...args);
+};
+
+ipcMain.handle('pdf', fromKit(async (html, options = {}) => {
+  const id = randomUUID();
+  printJobs.set(id, html);
+  const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  try {
+    await page.loadURL(`app://print/${id}`);
+    return await page.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, ...options });
+  } finally {
+    page.destroy();
+    printJobs.delete(id);
+  }
+}));
+ipcMain.handle('screens', fromKit(async () => (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 200 } }))
+  .map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL() }))));
+ipcMain.handle('pick-screen', fromKit((id) => { captureSource = id; }));
+// Chromium has no Brotli unpacker for pages. WOFF2 fonts need one. The limit stops a small file from filling the memory.
+ipcMain.handle('brotli', fromKit((bytes) => promisify(brotliDecompress)(bytes, { maxOutputLength: 128 * 1024 ** 2 })));
+ipcMain.handle('titlebar', fromKit((color, symbolColor) => win.setTitleBarOverlay({ color, symbolColor, height: 44 })));
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360, height: 900, minWidth: 820, minHeight: 560,
+    show: !SMOKE,
+    backgroundColor: '#080a12',
+    icon: path.join(SRC, 'icon.png'),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#080a12', symbolColor: '#eef1f8', height: 44 },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
+      // Timers, recordings and long batch jobs go on while the window is minimised.
+      backgroundThrottling: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => { if (!isKit(url)) e.preventDefault(); });
+  win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+  });
+  win.loadURL('app://kit/');
+}
+
+if (!SMOKE && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { if (win.isMinimized()) win.restore(); win.focus(); });
+
+app.whenReady().then(() => {
+  protocol.handle('app', serve);
+  lockDown(session.defaultSession);
+  session.defaultSession.setDisplayMediaRequestHandler(async (_req, cb) => {
+    const source = (await desktopCapturer.getSources({ types: ['screen', 'window'] })).find((s) => s.id === captureSource);
+    captureSource = null;
+    cb(source ? { video: source, audio: 'loopback' } : {});
+  });
+  Menu.setApplicationMenu(null);
+  createWindow();
+  if (SMOKE) require('./test/smoke.js')(win);
+});
+app.on('window-all-closed', () => app.quit());

@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// Sealed frame for the playgrounds. It receives a full page from the app and becomes that page.
+addEventListener('message', (e) => {
+  if (e.source !== parent || typeof e.data?.html !== 'string') return;
+  document.open();
+  document.write(e.data.html);
+  document.close();
+}, { once: true });
+parent.postMessage({ play: 'ready' }, '*');
+</script>

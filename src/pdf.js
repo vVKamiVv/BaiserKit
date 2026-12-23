@@ -1,0 +1,406 @@
+// PDF work shared by the PDF tools and PDF Editor, on top of pdf-lib (changing) and pdf.js (drawing and reading).
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFObjectCopier, PDFPage, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream, PDFString, StandardFonts, concatTransformationMatrix, decodePDFRawStream, degrees, drawObject, popGraphicsState, pushGraphicsState, rgb } from 'pdf-lib';
+import { canvas, clamp, openPdf, pageList, range, renderPage, rgb as rgbOf, savePdf, sum } from './lib.js';
+
+export { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRef, PDFStream, degrees };
+const N = (s) => PDFName.of(s);
+export const ink = (hex) => rgb(...rgbOf(hex).map((x) => x / 255));
+export const nameOf = (o) => (o instanceof PDFName || o instanceof PDFString || o instanceof PDFHexString ? o.decodeText() : o === undefined ? '' : String(o));
+export const get = (d, k) => (d instanceof PDFStream ? d.dict : d)?.lookup?.(N(k));
+const isDict = (o) => o instanceof PDFDict;
+
+/* ---------- whole documents ---------- */
+// Drops every object that nothing points to any more, so removed pages and pictures are really gone from the file.
+export async function prune(doc) {
+  await doc.flush();
+  const { context } = doc, seen = new Set(), todo = [context.trailerInfo.Root, context.trailerInfo.Info, context.trailerInfo.Encrypt];
+  while (todo.length) {
+    const o = todo.pop();
+    if (!o || seen.has(o)) continue;
+    seen.add(o);
+    if (o instanceof PDFRef) todo.push(context.lookup(o));
+    else if (o instanceof PDFStream) todo.push(o.dict);
+    else if (isDict(o)) for (const [, v] of o.entries()) todo.push(v);
+    else if (o instanceof PDFArray) for (let i = 0; i < o.size(); i++) todo.push(o.get(i));
+  }
+  for (const [ref] of context.enumerateIndirectObjects()) if (!seen.has(ref)) context.delete(ref);
+}
+export async function finish(doc, name) { await prune(doc); return savePdf(doc, name); }
+
+// Page settings can come from the parent in the page tree. Moving a page would lose them.
+function inherit(node) {
+  for (const k of PDFPageLeaf.InheritableEntries) { const v = node.getInheritableAttribute(N(k)); if (v && !node.has(N(k))) node.set(N(k), v); }
+  return node;
+}
+// A second copy of a page in the same file. Text and pictures are shared, notes are copied, form fields are not.
+export function twin(doc, page) {
+  const { context } = doc, node = inherit(page.node.clone()), c = node.Contents(), notes = node.Annots();
+  node.delete(N('Parent'));
+  if (c instanceof PDFArray) node.set(N('Contents'), c.clone(context));
+  if (notes) node.set(N('Annots'), context.obj(range(notes.size(), (i) => notes.lookup(i)).filter((a) => isDict(a) && !['Widget', 'Popup'].includes(nameOf(get(a, 'Subtype')))).map((a) => { const b = a.clone(context); b.delete(N('P')); b.delete(N('Popup')); return context.register(b); })));
+  return PDFPage.of(node, context.register(node), doc);
+}
+// Takes along what the rest of the file keeps about pages that go: their form fields and the words in tags.
+function wipe(doc, gone) {
+  const { context } = doc, lost = new Set(gone.flatMap((p) => notesOf(p).map((x) => x.dict))), refs = new Set(gone.map((p) => p.ref));
+  if (lost.size && doc.catalog.has(N('AcroForm'))) { const form = doc.getForm(); for (const f of form.getFields()) { const w = f.acroField.getWidgets(); if (w.length && w.every((x) => lost.has(x.dict))) form.removeField(f); } }
+  for (const [, o] of context.enumerateIndirectObjects()) if (isDict(o) && refs.has(o.get(N('Pg')))) for (const k of ['ActualText', 'Alt', 'E', 'T']) o.delete(N(k));
+  for (const p of gone) for (const [k] of p.node.entries()) if (!['Type', 'Parent'].includes(nameOf(k))) p.node.delete(k);
+}
+// Turns a page into a picture of itself, in place, so that bookmarks and links to it still work.
+export async function repaint(doc, page, c) {
+  const { w, h } = visual(page), { node } = page;
+  wipe(doc, [page]);
+  for (const k of ['MediaBox', 'CropBox']) node.set(N(k), doc.context.obj([0, 0, w, h]));
+  node.set(N('Rotate'), PDFNumber.of(0)); node.set(N('Resources'), doc.context.obj({}));
+  node.normalized = false; page.contentStream = undefined;
+  page.drawImage(await picture(doc, c, 0.92), { x: 0, y: 0, width: w, height: h });
+}
+// Tags can repeat the words of a page, so they go when something was blacked out.
+export function untag(doc) { doc.catalog.delete(N('StructTreeRoot')); doc.catalog.delete(N('MarkInfo')); }
+export function comment(doc, page, [x1, y1], [x2, y2], words, color) {
+  // Its own drawing of the icon, because not every program has one.
+  const look = doc.context.register(doc.context.stream(`${color.map((c) => c.toFixed(3)).join(' ')} rg .23 .18 0 RG 1.4 w 1 1 18 18 re B 5 13.5 m 15 13.5 l 5 10 m 15 10 l 5 6.5 m 11 6.5 l S`, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 20, 20] }));
+  page.node.addAnnot(doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Text', Name: 'Comment', F: 4, AP: { N: look }, C: color, Rect: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)], Contents: PDFHexString.fromText(words), M: PDFString.fromDate(new Date()) })));
+}
+// Puts the pages of a file in a new order. Pages that are left out are emptied, so nothing of them stays behind.
+export function arrange(doc, order) {
+  const all = doc.getPages(), used = new Set(), out = order.map((i) => { if (used.has(i)) return twin(doc, all[i]); used.add(i); return all[i]; });
+  wipe(doc, all.filter((_, i) => !used.has(i)));
+  all.forEach((p) => inherit(p.node));
+  for (let i = all.length - 1; i >= 0; i--) doc.removePage(i);
+  all.forEach((p) => doc.context.assign(p.ref, p.node));
+  out.forEach((p, i) => doc.insertPage(i, p));
+}
+// Copies pages from another file. Links between the copied pages keep working, links to other pages go nowhere
+// (without this the library would copy those other pages into the file, unseen).
+export async function bring(doc, src, list) {
+  await src.flush();
+  const pages = src.getPages(), seen = new Set();
+  let copier;
+  const start = () => { copier = PDFObjectCopier.for(src.context, doc.context); pages.forEach((p) => copier.traversedObjects.set(p.ref, PDFNull)); list.forEach((i) => copier.traversedObjects.set(pages[i].ref, doc.context.nextRef())); };
+  start();
+  return list.map((i) => {
+    if (seen.has(i)) { start(); seen.clear(); }
+    seen.add(i);
+    const ref = copier.traversedObjects.get(pages[i].ref), node = copier.copy(pages[i].node);
+    doc.context.assign(ref, node);
+    return PDFPage.of(node, ref, doc);
+  });
+}
+export async function part(src, list) { const doc = await PDFDocument.create({ updateMetadata: false }); (await bring(doc, src, list)).forEach((p) => doc.addPage(p)); return doc; }
+
+/* ---------- drawing on pages ---------- */
+export function box(page) {
+  const m = page.getMediaBox(), c = page.getCropBox(), x = Math.max(m.x, c.x), y = Math.max(m.y, c.y), w = Math.min(m.x + m.width, c.x + c.width) - x, h = Math.min(m.y + m.height, c.y + c.height) - y;
+  return w > 0 && h > 0 ? { x, y, w, h } : { x: m.x, y: m.y, w: m.width, h: m.height };
+}
+export const turnOf = (page) => ((Math.round(page.getRotation().angle / 90) * 90) % 360 + 360) % 360;
+// The page as a person sees it: its size, and the matrix from there (origin bottom left) to the page's own units.
+export function visual(page) {
+  const { x, y, w, h } = box(page), r = turnOf(page), side = r % 180 !== 0;
+  const m = { 0: [1, 0, 0, 1, x, y], 90: [0, 1, -1, 0, x + w, y], 180: [-1, 0, 0, -1, x + w, y + h], 270: [0, -1, 1, 0, x, y + h] }[r];
+  const back = { 0: [1, 0, 0, 1, -x, -y], 90: [0, -1, 1, 0, -y, x + w], 180: [-1, 0, 0, -1, x + w, y + h], 270: [0, 1, -1, 0, y + h, -x] }[r];
+  return { w: side ? h : w, h: side ? w : h, m, back, at: (u, v) => [m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]] };
+}
+// Runs fn with the page set up so that it draws the way the page is seen, whatever its rotation and crop.
+export async function on(page, fn, behind = false) {
+  const v = visual(page);
+  if (behind) page.getContentStream(false);
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...v.m));
+  await fn(v);
+  page.pushOperators(popGraphicsState());
+  if (behind) { const c = page.node.Contents(), last = c.size() - 1, ref = c.get(last); c.remove(last); c.insert(0, ref); page.contentStream = undefined; }
+}
+const STD = { sans: ['Helvetica', 'HelveticaBold', 'HelveticaOblique', 'HelveticaBoldOblique'], serif: ['TimesRoman', 'TimesRomanBold', 'TimesRomanItalic', 'TimesRomanBoldItalic'], mono: ['Courier', 'CourierBold', 'CourierOblique', 'CourierBoldOblique'] };
+const CSS = { sans: 'Arial, "Segoe UI", "Yu Gothic", sans-serif', serif: '"Times New Roman", "Yu Mincho", serif', mono: '"Courier New", Consolas, monospace' };
+// The built-in fonts silently write "?" for letters that they do not have.
+export const canWrite = (font, s) => { const known = new Set(font.getCharacterSet()); return [...s].every((c) => c === '\n' || known.has(c.codePointAt(0))); };
+export function writer(doc) {
+  const fonts = new Map();
+  return async (text, { size = 12, face = 'sans', bold = false, italic = false, color = '#000000' } = {}) => {
+    const id = STD[face][(bold ? 1 : 0) + (italic ? 2 : 0)];
+    if (!fonts.has(id)) fonts.set(id, await doc.embedFont(StandardFonts[id]));
+    const font = fonts.get(id), s = text.replace(/\t/g, '    ');
+    if (canWrite(font, s)) return { width: font.widthOfTextAtSize(s, size), draw: (page, x, y, { opacity = 1, angle = 0 } = {}) => page.drawText(s, { x, y, size, font, color: ink(color), opacity, rotate: degrees(angle) }) };
+    // shortcut: letters outside the built-in PDF fonts go in as a sharp picture that cannot be selected, embed a font with fontkit when that matters.
+    const k = 4, css = `${italic ? 'italic ' : ''}${bold ? 700 : 400} ${size * k}px ${CSS[face]}`, probe = canvas(1, 1).getContext('2d');
+    probe.font = css;
+    const m = probe.measureText(s), up = Math.ceil(Math.max(m.actualBoundingBoxAscent, size * k)), down = Math.ceil(Math.max(m.actualBoundingBoxDescent, size * k * 0.3)), c = canvas(Math.ceil(m.width) + k, up + down), g = c.getContext('2d');
+    g.font = css; g.fillStyle = color; g.fillText(s, 0, up);
+    const pic = await picture(doc, c), a = (angle) => (angle * Math.PI) / 180;
+    return { width: m.width / k, draw: (page, x, y, { opacity = 1, angle = 0 } = {}) => page.drawImage(pic, { x: x + (down / k) * Math.sin(a(angle)), y: y - (down / k) * Math.cos(a(angle)), width: c.width / k, height: c.height / k, opacity, rotate: degrees(angle) }) };
+  };
+}
+const blobOf = (c, type, q) => new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('The picture is too large.'))), type, q));
+export async function picture(doc, c, jpeg = 0) { const b = new Uint8Array(await (await blobOf(c, jpeg ? 'image/jpeg' : 'image/png', jpeg || undefined)).arrayBuffer()); return jpeg ? doc.embedJpg(b) : doc.embedPng(b); }
+// A page of its own that is only a picture.
+export async function picturePage(doc, c, w, h, index, jpeg = 0.9) { const p = index === undefined ? doc.addPage([w, h]) : doc.insertPage(index, [w, h]); p.drawImage(await picture(doc, c, jpeg), { x: 0, y: 0, width: w, height: h }); return p; }
+
+// Scales and moves what is on a page, together with its links, notes and form fields, onto a page of w × h.
+export function refit(page, w, h, k, dx, dy) {
+  const { node, doc } = page, { context } = doc, b = box(page), e = dx - b.x * k, f = dy - b.y * k, n = (x) => +x.toFixed(4);
+  node.normalize();
+  node.wrapContentStreams(context.register(context.stream(`q ${n(k)} 0 0 ${n(k)} ${n(e)} ${n(f)} cm ${n(b.x)} ${n(b.y)} ${n(b.w)} ${n(b.h)} re W n\n`)), context.register(context.stream('\nQ')));
+  const move = (a) => { for (let i = 0; i < a.size(); i++) { const x = a.lookup(i); if (x instanceof PDFArray) move(x); else if (x instanceof PDFNumber) a.set(i, PDFNumber.of(n(x.asNumber() * k + (i % 2 ? f : e)))); } };
+  for (const { dict } of notesOf(page)) for (const key of ['Rect', 'QuadPoints', 'Vertices', 'L', 'InkList', 'CL']) { const v = get(dict, key); if (v instanceof PDFArray) move(v); }
+  for (const key of ['MediaBox', 'CropBox']) node.set(N(key), context.obj([0, 0, n(w), n(h)]));
+  for (const key of ['BleedBox', 'TrimBox', 'ArtBox']) node.delete(N(key));
+}
+// The pages of src as pieces to place on sheets of doc: { w, h, draw(page, x, y, k) } in seen units.
+export async function pieces(doc, src) {
+  await flatten(src);
+  return Promise.all(src.getPages().map(async (p) => {
+    const v = visual(p), b = box(p), form = p.node.Contents() && await doc.embedPage(p, { left: b.x, bottom: b.y, right: b.x + b.w, top: b.y + b.h }, v.back);
+    return { w: v.w, h: v.h, draw: (page, x, y, k) => { if (form) page.drawPage(form, { x, y, xScale: k, yScale: k }); } };
+  }));
+}
+
+/* ---------- notes and forms ---------- */
+const nums = (a) => (a instanceof PDFArray ? range(a.size(), (i) => a.lookup(i)?.asNumber?.() ?? 0) : null);
+export const notesOf = (page) => { const a = page.node.Annots(); return a ? range(a.size(), (i) => ({ ref: a.get(i), dict: a.lookup(i) })).filter((x) => isDict(x.dict)) : []; };
+// Paints form fields and notes onto the page, so they look the same everywhere and cannot be changed. Links stay.
+export async function flatten(doc, { forms = true, notes = true } = {}) {
+  const has = doc.catalog.has(N('AcroForm'));
+  let n = 0;
+  if (!has && !notes) return 0;
+  const odd = new Map(); // fields without a look of their own, whose letters the built-in font lacks
+  if (forms && has) {
+    const form = doc.getForm(), font = form.getDefaultFont();
+    for (const f of form.getFields()) if (f.getText) { let t; try { t = f.getText(); } catch { continue; } if (t && !canWrite(font, t)) for (const w of f.acroField.getWidgets()) if (!w.dict.has(N('AP'))) odd.set(w.dict, t); }
+    form.updateFieldAppearances();
+  }
+  await doc.flush();
+  for (const page of doc.getPages()) {
+    const keep = [], own = notesOf(page);
+    for (const { ref, dict } of own) {
+      const kind = nameOf(get(dict, 'Subtype')), field = kind === 'Widget', flags = get(dict, 'F')?.asNumber?.() ?? 0;
+      if (kind === 'Link' || (field ? !forms : !notes)) { keep.push(ref); continue; }
+      if (kind === 'Popup' || flags & 34) continue;
+      if (odd.has(dict)) { const [x, y, , y2] = nums(get(dict, 'Rect')), size = clamp((y2 - y) * 0.65, 4, 12); (await writer(doc)(odd.get(dict), { size })).draw(page, x + 2, y + (y2 - y - size * 0.7) / 2); n++; continue; }
+      let look = get(get(dict, 'AP'), 'N');
+      if (isDict(look)) { const state = dict.get(N('AS')); look = state && look.lookup(state); }
+      if (!(look instanceof PDFStream)) { if (!field) keep.push(ref); continue; }
+      const r = nums(get(dict, 'Rect')), b = nums(get(look, 'BBox')) ?? [0, 0, 1, 1], m = nums(get(look, 'Matrix')) ?? [1, 0, 0, 1, 0, 0];
+      const pts = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
+      if (!r || !w || !h) continue;
+      const sx = Math.abs(r[2] - r[0]) / w, sy = Math.abs(r[3] - r[1]) / h;
+      look.dict.set(N('Type'), N('XObject')); look.dict.set(N('Subtype'), N('Form'));
+      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(sx, 0, 0, sy, Math.min(r[0], r[2]) - x0 * sx, Math.min(r[1], r[3]) - y0 * sy), drawObject(page.node.newXObject('Flat', doc.context.getObjectRef(look) ?? doc.context.register(look))), popGraphicsState());
+      n++;
+    }
+    if (own.length) page.node.set(N('Annots'), doc.context.obj(keep));
+  }
+  if (forms && has) { doc.catalog.delete(N('AcroForm')); doc.formCache?.invalidate(); }
+  return n;
+}
+
+/* ---------- pictures inside a file ---------- */
+export const imagesOf = (doc) => doc.context.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFRawStream && nameOf(get(o, 'Subtype')) === 'Image');
+export function spaceOf(cs) {
+  if (cs instanceof PDFName) return { name: { DeviceRGB: 'RGB', DeviceGray: 'Grey', DeviceCMYK: 'CMYK' }[nameOf(cs)] ?? nameOf(cs), n: { DeviceRGB: 3, DeviceGray: 1, DeviceCMYK: 4 }[nameOf(cs)] };
+  if (!(cs instanceof PDFArray)) return { name: 'Not stated' };
+  const kind = nameOf(cs.lookup(0));
+  if (kind === 'ICCBased') { const n = get(cs.lookup(1), 'N')?.asNumber?.(); return { name: `${{ 1: 'Grey', 3: 'RGB', 4: 'CMYK' }[n] ?? 'Colour'} with a profile`, n }; }
+  if (kind === 'Indexed') return { name: `Palette of ${spaceOf(cs.lookup(1)).name}` };
+  if (kind === 'Separation') return { name: `Spot colour (${nameOf(cs.lookup(1))})` };
+  return { name: { CalRGB: 'Calibrated RGB', CalGray: 'Calibrated grey', DeviceN: 'Spot colours' }[kind] ?? kind, n: { CalRGB: 3, CalGray: 1 }[kind] };
+}
+export const plain = (o) => (o instanceof PDFRawStream ? decodePDFRawStream(o).decode() : o.getUnencodedContents());
+const filtersOf = (o) => { const f = get(o, 'Filter'); return f instanceof PDFArray ? range(f.size(), (i) => nameOf(f.lookup(i))) : f ? [nameOf(f)] : []; };
+// PNG-style row prediction, which the library leaves in place.
+export function unpredict(data, cols, comps) {
+  const row = cols * comps, rows = Math.floor(data.length / (row + 1)), out = new Uint8Array(rows * row);
+  for (let y = 0; y < rows; y++) {
+    const kind = data[y * (row + 1)];
+    for (let x = 0; x < row; x++) {
+      const a = x >= comps ? out[y * row + x - comps] : 0, b = y ? out[(y - 1) * row + x] : 0, c = y && x >= comps ? out[(y - 1) * row + x - comps] : 0, p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      out[y * row + x] = data[y * (row + 1) + x + 1] + (kind === 0 ? 0 : kind === 1 ? a : kind === 2 ? b : kind === 3 ? (a + b) >> 1 : pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+    }
+  }
+  return out;
+}
+// A picture of the file on a canvas, or null for the kinds that are left alone (CMYK, palettes, masks, 1 bit, JPEG 2000).
+async function drawn(o) {
+  const w = get(o, 'Width')?.asNumber(), h = get(o, 'Height')?.asNumber(), f = filtersOf(o), { n } = spaceOf(get(o, 'ColorSpace'));
+  if (!w || !h || get(o, 'Decode') || ![1, 3].includes(n) || get(o, 'BitsPerComponent')?.asNumber() !== 8) return null;
+  const c = canvas(w, h), g = c.getContext('2d');
+  if (f.length === 1 && f[0] === 'DCTDecode') { const bmp = await createImageBitmap(new Blob([o.contents], { type: 'image/jpeg' })).catch(() => null); if (!bmp) return null; g.drawImage(bmp, 0, 0, w, h); return c; }
+  if (f.some((x) => !['FlateDecode', 'ASCII85Decode', 'ASCIIHexDecode'].includes(x))) return null;
+  const parms = get(o, 'DecodeParms'), p = isDict(parms) ? get(parms, 'Predictor')?.asNumber() ?? 1 : 1;
+  if (parms instanceof PDFArray || p === 2) return null;
+  let d = decodePDFRawStream(o).decode();
+  if (p >= 10) d = unpredict(d, w, n);
+  if (d.length < w * h * n) return null;
+  const im = g.createImageData(w, h);
+  for (let i = 0, j = 0; i < im.data.length; i += 4, j += n) { im.data[i] = d[j]; im.data[i + 1] = d[n === 3 ? j + 1 : j]; im.data[i + 2] = d[n === 3 ? j + 2 : j]; im.data[i + 3] = 255; }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+// Makes the pictures in a file smaller. Text and lines are not touched.
+export async function squeeze(doc, { max, quality }, ctx) {
+  const list = imagesOf(doc), masks = new Set(list.map(([, o]) => o.dict.get(N('SMask'))).filter(Boolean));
+  let done = 0;
+  for (const [n, [ref, o]] of list.entries()) {
+    ctx?.progress(n / list.length, `Picture ${n + 1} of ${list.length}`);
+    if (ctx?.signal?.aborted) return done;
+    const c = masks.has(ref) ? null : await drawn(o);
+    if (!c) continue;
+    const k = Math.min(1, max / Math.max(c.width, c.height)), s = k < 1 ? canvas(c.width * k, c.height * k) : c;
+    if (s !== c) { const g = s.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, s.width, s.height); }
+    const data = new Uint8Array(await (await blobOf(s, 'image/jpeg', quality)).arrayBuffer());
+    if (data.length >= o.contents.length * 0.95) continue;
+    const dict = o.dict.clone(doc.context);
+    for (const key of ['DecodeParms', 'Length']) dict.delete(N(key));
+    dict.set(N('Filter'), N('DCTDecode')); dict.set(N('Width'), PDFNumber.of(s.width)); dict.set(N('Height'), PDFNumber.of(s.height));
+    if (spaceOf(get(o, 'ColorSpace')).n !== 3) dict.set(N('ColorSpace'), N('DeviceRGB'));
+    doc.context.assign(ref, PDFRawStream.of(dict, data));
+    done++;
+  }
+  return done;
+}
+
+/* ---------- private details ---------- */
+export function forget(doc) {
+  const { context } = doc;
+  let n = 0;
+  if (context.trailerInfo.Info) { n += context.lookup(context.trailerInfo.Info)?.entries?.().length ?? 0; delete context.trailerInfo.Info; }
+  for (const [, o] of context.enumerateIndirectObjects()) {
+    const d = o instanceof PDFStream ? o.dict : o;
+    if (isDict(d)) for (const k of ['Metadata', 'PieceInfo', 'LastModified', 'Thumb']) if (d.has(N(k))) { d.delete(N(k)); n++; }
+  }
+  return n;
+}
+
+/* ---------- see-through and marked watermarks ---------- */
+// Splits a content stream into { op, args, from, to } without understanding more of it than needed.
+export function tokens(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.slice(i, i + 8192));
+  const list = [], re = /[\s\0]+|%[^\r\n]*|\(|<<|>>|<[\da-fA-F\s]*>|\/[^\s\0()<>[\]{}/%]*|[[\]{}]|[^\s\0()<>[\]{}/%]+/y;
+  let from = 0, args = [];
+  while (re.lastIndex < s.length) {
+    const at = re.lastIndex, m = re.exec(s);
+    if (!m) { re.lastIndex = at + 1; continue; }
+    let t = m[0];
+    if (t === '(') { // strings may hold further brackets
+      let depth = 1, i = at + 1;
+      for (; i < s.length && depth; i++) { if (s[i] === '\\') i++; else if (s[i] === '(') depth++; else if (s[i] === ')') depth--; }
+      re.lastIndex = i; args.push(s.slice(at, i)); continue;
+    }
+    if (/^[\s\0%]/.test(t)) continue;
+    if (/^[A-Za-z'"][\w*'"]*$/.test(t) && !/^(true|false|null)$/.test(t)) {
+      if (t === 'BI') continue;
+      if (t === 'ID') { const e = s.slice(re.lastIndex).search(/[\s\0]EI(?=[\s\0]|$)/); re.lastIndex = e < 0 ? s.length : re.lastIndex + e + 3; t = 'BI'; }
+      list.push({ op: t, args, from, to: re.lastIndex }); from = re.lastIndex; args = [];
+    } else args.push(t);
+  }
+  return { s, list };
+}
+// Takes out whole groups that are marked as a watermark, or that paint text or a picture see-through.
+export function dropMarks(doc) {
+  let n = 0;
+  for (const page of doc.getPages()) {
+    const own = notesOf(page), keep = own.filter((x) => nameOf(get(x.dict, 'Subtype')) !== 'Watermark');
+    if (keep.length < own.length) { n += own.length - keep.length; page.node.set(N('Annots'), doc.context.obj(keep.map((x) => x.ref))); }
+    const c = page.node.Contents(), streams = (c instanceof PDFArray ? range(c.size(), (i) => c.lookup(i)) : [c]).filter((x) => x instanceof PDFStream);
+    const states = get(page.node.Resources(), 'ExtGState'), faint = (name) => { const g = states && get(states, name.slice(1)); return g && Math.min(get(g, 'ca')?.asNumber?.() ?? 1, get(g, 'CA')?.asNumber?.() ?? 1) < 0.95; };
+    const bytes = new Uint8Array(streams.flatMap((x) => [...plain(x), 10]));
+    const { s, list } = tokens(bytes), stack = [], cut = [];
+    for (const t of list) {
+      if (t.op === 'q' || t.op === 'BDC' || t.op === 'BMC') stack.push({ op: t.op, from: t.from, mark: t.args[0] === '/Artifact' && /\/Watermark/.test(t.args.join(' ')), faint: false, size: 0 });
+      else if (t.op === 'gs' && faint(t.args[0] ?? '')) { const q = stack.findLast((x) => x.op === 'q'); if (q) q.faint = true; }
+      else if (['Tj', 'TJ', "'", '"', 'Do'].includes(t.op)) stack.forEach((x) => { x.size++; });
+      else if (t.op === 'Q' || t.op === 'EMC') { const j = stack.findLastIndex((x) => (t.op === 'Q') === (x.op === 'q')); if (j < 0) continue; const [x] = stack.splice(j, 1); if (x.mark || (x.faint && x.size)) cut.push([x.from, t.to]); }
+    }
+    const outer = cut.filter(([a, b]) => !cut.some(([x, y]) => x <= a && y >= b && y - x > b - a)).sort((x, y) => x[0] - y[0]);
+    if (!outer.length) continue;
+    let left = '', at = 0;
+    for (const [a, b] of outer) { left += `${s.slice(at, a)}\n`; at = b; }
+    n += outer.length;
+    page.node.set(N('Contents'), doc.context.register(doc.context.flateStream(Uint8Array.from(left + s.slice(at), (ch) => ch.charCodeAt(0)))));
+    page.contentStream = undefined;
+  }
+  return n;
+}
+
+/* ---------- looking inside ---------- */
+export function fontsOf(doc) {
+  const all = new Map();
+  const look = (res, i, depth) => {
+    const fonts = get(res, 'Font'), forms = get(res, 'XObject');
+    if (isDict(fonts)) for (const [k] of fonts.entries()) {
+      const d = fonts.lookup(k);
+      if (!isDict(d)) continue;
+      if (!all.has(d)) {
+        const kid = get(d, 'DescendantFonts')?.lookup?.(0), desc = get(kid ?? d, 'FontDescriptor'), full = nameOf(get(d, 'BaseFont')) || 'Without a name', type = nameOf(get(kid ?? d, 'Subtype')), data = ['FontFile', 'FontFile2', 'FontFile3'].map((x) => get(desc, x)).find(Boolean);
+        all.set(d, { name: full.replace(/^[A-Z]{6}\+/, ''), part: /^[A-Z]{6}\+/.test(full), type: { Type1: 'Type 1', Type3: 'Type 3', CIDFontType0: 'OpenType (CFF)', CIDFontType2: 'TrueType (Unicode)', MMType1: 'Multiple master' }[type] ?? type, inside: !!data || type === 'Type3', bytes: data?.contents?.length ?? 0, pages: new Set() });
+      }
+      all.get(d).pages.add(i + 1);
+    }
+    if (isDict(forms) && depth < 6) for (const [k] of forms.entries()) { const f = forms.lookup(k); if (f instanceof PDFStream && nameOf(get(f, 'Subtype')) === 'Form') look(get(f, 'Resources'), i, depth + 1); }
+  };
+  doc.getPages().forEach((p, i) => look(p.node.Resources(), i, 0));
+  return [...all.values()];
+}
+// How many bytes each kind of content takes: [{ ref, kind, bytes, about }].
+export function weights(doc) {
+  const kind = new Map(), put = (o, k) => { if (o instanceof PDFStream && !kind.has(o)) kind.set(o, k); }, all = doc.context.enumerateIndirectObjects();
+  for (const p of doc.getPages()) { const c = p.node.Contents(); (c instanceof PDFArray ? range(c.size(), (i) => c.lookup(i)) : [c]).forEach((x) => put(x, 'Text and drawings')); }
+  for (const [, o] of all) {
+    const d = o instanceof PDFStream ? o.dict : o, s = nameOf(get(o, 'Subtype')), t = nameOf(get(o, 'Type'));
+    if (isDict(d)) for (const k of ['FontFile', 'FontFile2', 'FontFile3', 'ToUnicode', 'CIDToGIDMap']) put(get(d, k), 'Fonts');
+    if (o instanceof PDFArray && nameOf(o.lookup(0)) === 'ICCBased') put(o.lookup(1), 'Colour profiles');
+    put(o, { Image: 'Pictures', Form: 'Text and drawings', XML: 'Metadata' }[s] ?? { EmbeddedFile: 'Attached files', Metadata: 'Metadata' }[t]);
+  }
+  return all.map(([ref, o]) => ({ ref, kind: kind.get(o) ?? 'Structure', bytes: o instanceof PDFRawStream ? o.contents.length : o.sizeInBytes(), about: kind.get(o) === 'Pictures' ? `${get(o, 'Width')} × ${get(o, 'Height')} pixels` : '' }));
+}
+
+/* ---------- reading ---------- */
+// Draws the chosen pages one after the other.
+export async function* pictures(f, { pages = '', dpi = 150, password, background } = {}, ctx) {
+  const doc = await openPdf(f, password);
+  try {
+    const list = pageList(pages, doc.numPages);
+    for (const [n, i] of list.entries()) {
+      ctx?.progress(n / list.length, `Page ${i + 1}`);
+      if (ctx?.signal?.aborted) return;
+      const page = await doc.getPage(i + 1), v = page.getViewport({ scale: 1 }), most = Math.min(16000 / Math.max(v.width, v.height), Math.sqrt(2.2e8 / (v.width * v.height)));
+      yield { i, n, page, doc, w: v.width, h: v.height, count: doc.numPages, canvas: await renderPage(page, Math.min(dpi / 72, most), background) };
+      page.cleanup();
+    }
+  } finally { doc.loadingTask.destroy(); }
+}
+// The lines of a page: { x, y (from the top), size, text }.
+// x, y is where a line starts as seen. Its own direction is "ang"; "end" is measured along that direction.
+export async function linesOf(page) {
+  const { items, styles } = await page.getTextContent(), v = page.getViewport({ scale: 1 }), out = [];
+  let line = null;
+  for (const t of items) {
+    if (t.str === undefined) continue;
+    const [a, b, , , e, f] = t.transform, size = Math.hypot(a, b) || t.height, [x, y] = v.convertToViewportPoint(e, f), m = v.transform;
+    const ang = Math.atan2(m[1] * a + m[3] * b, m[0] * a + m[2] * b), u = x * Math.cos(ang) + y * Math.sin(ang), w = y * Math.cos(ang) - x * Math.sin(ang);
+    const same = line && Math.abs(line.ang - ang) < 0.05 && Math.abs(line.w - w) < Math.max(line.size, size) * 0.5 && u >= line.end - size * 1.5;
+    if (!same && t.str.trim()) { line = { x, y, w, ang, turned: Math.abs(ang) > 0.03, size, text: '', end: u, bits: [], font: t.fontName, face: styles[t.fontName]?.fontFamily }; out.push(line); }
+    if (!line) continue;
+    if (t.str) {
+      if (same && u - line.end > size * 0.2 && !/\s$/.test(line.text) && !/^\s/.test(t.str)) line.text += ' ';
+      if (t.str.trim()) line.bits.push({ x, text: t.str });
+      line.text += t.str; line.end = Math.max(line.end, u + t.width); line.size = Math.max(line.size, size);
+    }
+    if (t.hasEOL) line = null;
+  }
+  return out.map((l) => ({ ...l, text: l.text.trimEnd() })).filter((l) => l.text.trim());
+}
+// As plain text. "layout" keeps columns apart with spaces.
+export async function textOf(page, layout = false) {
+  const l = await linesOf(page);
+  if (!layout) return l.map((x, i) => (i && x.y - l[i - 1].y > Math.max(x.size, l[i - 1].size) * 1.9 ? `\n${x.text}` : x.text)).join('\n');
+  const w = clamp(sum(l.map((x) => (x.end - x.x) / Math.max(1, x.text.length))) / Math.max(1, l.length), 3, 12), rows = [];
+  for (const x of [...l].sort((a, b) => a.y - b.y || a.x - b.x)) { const r = rows.at(-1); if (r && Math.abs(r.y - x.y) < x.size * 0.5) r.bits.push(...x.bits); else rows.push({ y: x.y, size: x.size, bits: [...x.bits] }); }
+  return rows.map((r, i) => {
+    let s = '';
+    for (const b of r.bits.sort((p, q) => p.x - q.x)) s = s.padEnd(Math.max(s ? s.length + 1 : 0, Math.round(b.x / w))) + b.text;
+    return i && r.y - rows[i - 1].y > r.size * 1.9 ? `\n${s}` : s;
+  }).join('\n');
+}

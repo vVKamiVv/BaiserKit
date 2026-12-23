@@ -1,0 +1,172 @@
+// Answers that must be exactly right. Runs inside the app after page.js. Gives back [{ name, ok, got }].
+// The expected values come from published test vectors or were worked out outside the app.
+(async () => {
+  const { call, sample, flat, filesOf, pdfText, L } = T, out = [];
+  const [sec, hash, util, doc, office, P, scan, js] = await Promise.all(['/tools/security.js', '/hash.js', '/tools/utilities.js', '/studios/document.js', '/office.js', '/pdf.js', '/studios/scanner.js', '/csv.js'].map((x) => import(x)));
+  const add = (name, ok, got) => out.push({ name, ok: !!ok, got: typeof got === 'string' ? got.slice(0, 300) : JSON.stringify(got)?.slice(0, 300) });
+  const is = async (name, got, want) => { try { const g = await got; add(name, g === want, `${JSON.stringify(g)} instead of ${JSON.stringify(want)}`); } catch (e) { add(name, false, e.stack); } };
+  // Everything a result shows, as one text.
+  const words = (r) => flat(r).map((x) => (x instanceof Node ? x.textContent : typeof x === 'string' ? x : x?.$ ? JSON.stringify(x, (k, v) => (v instanceof Node ? v.textContent : v)) : JSON.stringify(x, (k, v) => (v instanceof Node ? v.textContent : v)))).join(' | ');
+  const says = async (name, id, v, ...need) => { try { const s = words(await call(id, v)), miss = need.filter((n) => !s.includes(n)); add(name, !miss.length, `no ${miss.join(', ')} in: ${s}`); } catch (e) { add(name, false, e.stack); } };
+  const refuses = async (name, fn) => { try { const r = await fn(); add(name, false, `went through: ${words(r)}`); } catch (e) { add(name, e instanceof L.UserError, e.stack); } };
+
+  /* ---------- hashes, codes and encryption ---------- */
+  const abc = L.utf8('abc');
+  await is('MD5', hash.md5(abc), '900150983cd24fb0d6963f7d28e17f72');
+  await is('MD5 of nothing', hash.md5(new Uint8Array()), 'd41d8cd98f00b204e9800998ecf8427e');
+  await is('MD5 over a block edge', hash.md5(L.utf8('12345678901234567890123456789012345678901234567890123456789012345678901234567890')), '57edf4a22be3c955ac49da2e2107b67a');
+  await is('CRC-32', hash.crc32(L.utf8('123456789')), 'cbf43926');
+  await says('SHA family', 'hash-generator', { text: 'abc', key: '' }, 'a9993e364706816aba3e25717850c26c9cd0d89d', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f');
+  await says('HMAC-SHA-256', 'hash-generator', { text: 'what do ya want for nothing?', key: 'Jefe' }, '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+  const secret = '1234567890'.repeat(7);
+  for (const [at, h, len, want] of [[59, 'SHA-1', 20, '94287082'], [59, 'SHA-256', 32, '46119246'], [59, 'SHA-512', 64, '90693936'], [1111111109, 'SHA-1', 20, '07081804'], [20000000000, 'SHA-256', 32, '77737706']]) await is(`TOTP ${h} at ${at}`, sec.totp(L.utf8(secret.slice(0, len)), { at: at * 1000, digits: 8, hash: h }), want);
+  await says('Base32', 'base32-encoder', { mode: 'enc', text: 'foobar' }, 'MZXW6YTBOI======');
+  await says('Base64', 'base64', { text: 'Größe ✓', f: null }, 'R3LDtsOfZSDinJM=');
+  await says('Morse', 'morse-code', { mode: 'enc', text: 'SOS 1' }, '... --- ... / .----');
+  await says('JWT signature', 'jwt-inspect', { text: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c', key: 'your-256-bit-secret' }, 'John Doe');
+  const box = await sec.seal(abc, 'right');
+  await is('Encryption comes back', sec.unseal(box, 'right').then((b) => L.deutf8(b)), 'abc');
+  await refuses('Encryption refuses a wrong password', () => sec.unseal(box, 'wrong'));
+  const bent = new Uint8Array(box); bent[bent.length - 1] ^= 1;
+  await refuses('Encryption notices a changed byte', () => sec.unseal(bent, 'right'));
+  const twice = await sec.seal(abc, 'right');
+  add('Encryption never repeats itself', L.hex(new Uint8Array(box)) !== L.hex(new Uint8Array(twice)), 'the same bytes twice');
+
+  /* ---------- money ---------- */
+  await says('Loan', 'loan-calculator', { p: 200000, r: 6, y: 30, x: 0 }, '1,199.10');
+  await says('EMI', 'emi-calculator', { p: 100000, r: 10, n: 12 }, '8,791.59');
+  await says('Loan without interest', 'emi-calculator', { p: 1200, r: 0, n: 12 }, '100');
+  await says('Compound interest', 'compound-interest', { p: 1000, add: 0, r: 5, y: 10, n: '1' }, '1,628.89');
+  await says('Simple interest', 'simple-interest', { p: 1000, r: 5, t: 3, u: '1' }, '1,150');
+  await says('CAGR', 'cagr-calculator', { a: 1000, b: 2000, y: 5 }, '14.87');
+  await says('VAT added', 'vat-calculator', { p: 100, r: 20, mode: 'add' }, '120');
+  await says('VAT taken out', 'vat-calculator', { p: 119, r: 19, mode: 'cut' }, '100', '19');
+  await says('Two discounts', 'discount-calculator', { p: 100, d: 20, e: 10, t: 0 }, '72');
+  await is('Rounding half a cent up', doc.round(1.005), 1.01);
+  await is('Rounding below zero', doc.round(-1.005), -1.01);
+  await is('Rounding sums', doc.round(0.1 + 0.2), 0.3);
+
+  /* ---------- units, numbers, dates ---------- */
+  await says('Mile', 'length-converter', { n: 1, from: (await import('/registry.js')).tools.get('length-converter').fields.from.options.find(([, l]) => /^Mile/.test(l))[0] }, '1.609344');
+  await says('Fahrenheit', 'temperature-converter', { n: -40, from: (await import('/registry.js')).tools.get('temperature-converter').fields.from.options.find(([, l]) => /^Celsius/.test(l))[0] }, '-40', '233.15');
+  await says('Roman', 'roman-numerals', { n: '1994' }, 'MCMXCIV');
+  await says('Roman back', 'roman-numerals', { n: 'MMXXVI' }, '2,026');
+  await says('Prime', 'prime-checker', { n: 7919 }, 'prime');
+  await says('Greatest divisor', 'gcd-lcm', { list: '12, 18, 30' }, '6', '180');
+  await says('Fractions', 'fraction-calculator', { a: '1/3', op: '+', b: '1/6' }, '1/2');
+  await says('Standard deviation', 'standard-deviation', { list: '2 4 4 4 5 5 7 9', k: 'p' }, '2');
+  await says('Hex to decimal', 'number-base-converter', { n: 'ff', from: 16, to: 10 }, '255');
+  await says('Days over a leap day', 'date-difference', { a: '2024-02-28', b: '2024-03-01', inc: false }, '2');
+  await says('ISO week at new year', 'week-number', { a: '2021-01-03' }, '53');
+  await says('Month end', 'add-days', { a: '2024-01-31', op: '1', d: 0, w: 0, m: 1, y: 0, biz: false, we: '60', hol: '' }, '2024');
+  await says('Working days', 'working-days', { a: '2026-12-21', b: '2026-12-27', we: '60', hol: '2026-12-25' }, '4');
+  await says('Summer time', 'timezone-converter', { t: '2026-07-01T12:00', from: 'America/New_York', to: 'UTC' }, '4:00');
+  await says('Winter time', 'timezone-converter', { t: '2026-01-01T12:00', from: 'America/New_York', to: 'UTC' }, '5:00');
+  await says('Subnet', 'subnet-calculator', { c: '192.168.1.10/26' }, '192.168.1.0', '192.168.1.63', '62', '255.255.255.192');
+  await says('IP range', 'ip-range-to-cidr', { a: '10.0.0.0', b: '10.0.0.6' }, '10.0.0.0/30', '10.0.0.4/31', '10.0.0.6/32');
+
+  /* ---------- barcodes ---------- */
+  for (const t of ['https://example.org/?q=1', 'Grüße 世界 🎉']) await is(`QR code reads back: ${t}`, (async () => scan.readQr(await L.loadImage(filesOf(await call('qr-generator', { t })).find((f) => f.name.endsWith('.png')))))(), t);
+  await is('Wi-Fi QR escapes its signs', (async () => scan.readQr(await L.loadImage(filesOf(await call('wifi-qr', { ssid: 'My;Net', pw: 'a:b', sec: 'WPA', hid: false })).find((f) => f.name.endsWith('.png')))))(), 'WIFI:T:WPA;S:My\\;Net;P:a\\:b;;');
+  await refuses('EAN with a wrong check digit', () => call('ean-barcode', { t: '4006381333932' }));
+  add('EAN check digit', (await filesOf(await call('ean-barcode', { t: '400638133393' })).find((f) => f.name.endsWith('.svg')).text()).replace(/<[^>]+>|\s/g, '').includes('4006381333931'), 'the last digit is not 1');
+
+  /* ---------- data ---------- */
+  const tricky = 'name,note\n"Smith, J","said ""hi""\nthen left"\nÄnne,', read = await js.parse(tricky);
+  await is('CSV with quotes and line breaks', JSON.stringify([read.cols, ...read.rows]), JSON.stringify([['name', 'note'], ['Smith, J', 'said "hi"\nthen left'], ['Änne', '']]));
+  for (const [v, code, want] of [[45000.5, 'yyyy-mm-dd hh:mm', '2023-03-15 12:00'], [1234.5, '#,##0.00', '1,234.50'], [0.256, '0.0%', '25.6%'], [-5, '0;(0)', '(5)'], [59, 'yyyy-mm-dd', '1900-02-28'], [61, 'yyyy-mm-dd', '1900-03-01'], [0.1 + 0.2, 'General', '0.3'], [1e6, '#,##0,"k"', '1,000k'], [1234567, '0.0,,', '1.2'], [0.75, 'h:mm AM/PM', '6:00 PM'], [12345678, '0.00E+00', '1.23E+07']]) await is(`Excel format ${code}`, office.format(v, code), want);
+
+  /* ---------- pictures ---------- */
+  const clean = filesOf(await call('exif-remover', { f: [await sample('jpg')] }))[0], bytes = new TextDecoder('latin1').decode(await L.bytesOf(clean));
+  add('Photo details are gone', !/TestMaker/.test(bytes) && !(await (await import('/meta.js')).readMeta(clean)).gps, 'the camera name is still in the file');
+  const before = await L.loadImage(await sample('jpg')), after = await L.loadImage(clean);
+  add('The photo still stands upright', before.width === after.width && before.height === after.height, `${before.width}×${before.height} became ${after.width}×${after.height}`);
+
+  /* ---------- PDF ---------- */
+  const pdf = await sample('pdf'), has = async (f, s, pw) => (await pdfText(f, pw)).text.includes(s), first = async (id, v) => filesOf(await call(id, { file: pdf, ...v }))[0];
+  // Looks for words in every part of the file, also in parts that no page shows. pdf-lib writes text as hex.
+  const open = (o) => { try { return P.plain(o); } catch { return o.contents; } }; // a JPEG stays as it is
+  async function hidden(f, s, pw) {
+    const d = await L.editPdf(f, pw), hex = [...s].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase(); let all = '';
+    for (const [, o] of d.context.enumerateIndirectObjects()) { all += o instanceof P.PDFStream ? `${o.dict} ${new TextDecoder('latin1').decode(open(o))}` : String(o); all += '\n'; }
+    return all.includes(s) || all.toUpperCase().includes(hex);
+  }
+  add('The search for hidden words works', await hidden(pdf, 'secret-2'), 'it did not find words that are there');
+  const less = await first('pdf-delete-pages', { pages: '2-3' });
+  add('Deleted pages leave nothing behind', !await hidden(less, 'secret-2') && !await hidden(less, 'secret-3') && await has(less, 'secret-4'), 'words of a deleted page are still in the file');
+  const some = await first('pdf-extract', { pages: '4' });
+  add('Extracted pages carry nothing else', !await hidden(some, 'secret-1') && await has(some, 'secret-4'), 'words of other pages are in the file');
+  const parts = filesOf(await call('pdf-split', { file: pdf, how: 'parts', spec: '1-2\n5' }));
+  add('Split parts', parts.length === 2 && (await pdfText(parts[0])).pages === 2 && await has(parts[1], 'secret-5') && !await hidden(parts[1], 'secret-1'), `${parts.length} files`);
+  const joined = filesOf(await call('pdf-merge', { files: [pdf, await sample('pdf2')] }))[0];
+  await is('Merged pages', pdfText(joined).then((x) => x.pages), 8);
+  await is('Reversed order', first('pdf-reverse').then(pdfText).then((x) => x.text.match(/secret-\d/g).join()), 'secret-5,secret-4,secret-3,secret-2,secret-1');
+  const mixed = filesOf(await call('pdf-interleave', { a: pdf, b: pdf, rev: true }))[0];
+  await is('Interleaved order', pdfText(mixed).then((x) => x.text.match(/secret-(\d)/g).map((s) => s.at(-1)).join('')), '1524334251');
+  const safe = await first('pdf-protect', { user: 'open', user2: 'open' });
+  await refuses('A protected PDF refuses without its password', () => L.openPdf(safe));
+  await refuses('A protected PDF refuses a wrong password', () => L.openPdf(safe, 'nope'));
+  add('A protected PDF opens with its password', await has(safe, 'secret-1', 'open'), 'no text');
+  add('A protected PDF is unreadable as a file', !new TextDecoder('latin1').decode(await L.bytesOf(safe)).includes('Sample document'), 'the title is readable');
+  const free = filesOf(await call('pdf-unlock', { file: safe, password: 'open' }))[0];
+  add('An unlocked PDF opens', await has(free, 'secret-1'), 'no text');
+  const swapped = filesOf(await call('pdf-change-password', { file: safe, password: 'open', user: 'new', user2: 'new' }))[0];
+  await refuses('The old password stops working', () => L.openPdf(swapped, 'open'));
+  add('The new password works', await has(swapped, 'secret-1', 'new'), 'no text');
+  const marked = await first('pdf-watermark', { t: 'DRAFT' }), wiped = filesOf(await call('pdf-watermark-remover', { file: marked, how: 'clean' }))[0];
+  add('A watermark goes on and comes off', await has(marked, 'DRAFT') && wiped && !await hidden(wiped, 'DRAFT') && await has(wiped, 'secret-1'), 'the mark did not appear or did not go');
+  const bare = await first('pdf-remove-metadata');
+  add('PDF details are gone', !await hidden(bare, 'Sample document') && await has(bare, 'secret-1'), 'the title is still in the file');
+  await says('Attached file', 'pdf-inspector', { file: pdf }, 'Attached files","Value":1');
+  const filled = await L.editPdf(await sample('form')); filled.getForm().getTextField('name').setText('Mina');
+  const flatForm = filesOf(await call('pdf-flatten', { file: await L.savePdf(filled, 'f.pdf'), forms: true, notes: true }))[0], fd = await L.editPdf(flatForm);
+  add('A flat form keeps its words and has no fields', await has(flatForm, 'Mina') && !fd.getForm().getFields().length, 'fields are left or words are gone');
+  // Black-out through the real screen, on pages that are turned.
+  const turned = await L.editPdf(pdf); [90, 180, 270, 0, 0].forEach((r, i) => turned.getPage(i).setRotation(P.degrees(r)));
+  const made = [], create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click; URL.createObjectURL = (b) => { made.push(b); return create.call(URL, b); }; HTMLAnchorElement.prototype.click = () => {};
+  try {
+    location.hash = '#/pdf-redact'; await T.wait(200);
+    const main = document.getElementById('main'), press = (t) => [...main.querySelectorAll('button')].find((b) => b.textContent.trim() === t).click(), until = async (fn) => { for (let i = 0; i < 300 && !fn(); i++) await T.wait(50); };
+    T.give(main.querySelector('.drop input[type=file]'), [await L.savePdf(turned, 'turned.pdf')]);
+    await until(() => main.querySelector('.side input[type=text]')?.checkVisibility()); main.querySelector('.side input[type=text]').value = 'stays private'; press('On all pages');
+    await until(() => /5 found/.test(main.innerText)); press('Save'); await until(() => made.some((b) => b instanceof File));
+    const f = made.find((b) => b instanceof File);
+    add('Blacked-out words are gone from the file', !await hidden(f, 'stays private') && !await hidden(f, 'secret-1'), 'they are still in there');
+    const dark = [], view = (deg, w, h, [x, y]) => ({ 0: [x, h - y], 90: [y, x], 180: [w - x, y], 270: [h - y, w - x] })[deg];
+    for await (const p of P.pictures(f, { dpi: 72 })) { const deg = [90, 180, 270, 0, 0][p.i], [x, y] = view(deg, 595, 842, [150, 704]), d = p.canvas.getContext('2d').getImageData(Math.round(x), Math.round(y), 1, 1).data; dark.push(d[0] + d[1] + d[2] < 90); }
+    add('The black boxes are on the words, on turned pages too', dark.length === 5 && dark.every(Boolean), dark);
+  } finally { URL.createObjectURL = create; HTMLAnchorElement.prototype.click = click; location.hash = '#/'; }
+
+  /* ---------- sound and video ---------- */
+  const snd = await import('/sound.js'), { synth } = await import('/tools/utilities.js'), M = await import('mediabunny');
+  const near = (name, got, want, by) => add(name, Math.abs(got - want) <= by, `${got} instead of ${want}`);
+  const hertz = (b, a = 0.3, z = 0.7) => { const d = b.getChannelData(0), i0 = Math.round(d.length * a), i1 = Math.round(d.length * z); let n = 0; for (let i = i0 + 1; i < i1; i++) if (d[i - 1] < 0 && d[i] >= 0) n++; return (n / (i1 - i0)) * b.sampleRate; };
+  const sine = synth(3, (t) => 0.5 * Math.sin(2 * Math.PI * 440 * t)), tone = L.wav(sine, 'tone.wav'), heard = async (id, v) => L.decodeAudio(filesOf(await call(id, v))[0]);
+  near('Loudness of a 997 Hz tone (LUFS)', await snd.loudness(synth(3, (t) => 0.5 * Math.sin(2 * Math.PI * 997 * t))), -9.03, 0.05);
+  let b = await heard('audio-pitch', { f: [tone], n: 12 }); near('An octave up, pitch', hertz(b), 880, 6); near('An octave up, length', b.duration, 3, 0.01);
+  b = await heard('audio-tempo', { f: [tone], x: 1.5 }); near('Tempo, pitch', hertz(b), 440, 3); near('Tempo, length', b.duration, 2, 0.01);
+  b = await heard('audio-speed', { f: [tone], x: 2 }); near('Speed, pitch', hertz(b), 880, 3); near('Speed, length', b.duration, 1.5, 0.01);
+  b = await heard('normalize-audio', { f: [tone], t: '-16' }); near('Normal loudness', await snd.loudness(b), -16, 0.1);
+  b = await heard('audio-trimmer', { f: tone, s: { from: 0.5, to: 1.75 } }); near('Cut sound', b.duration, 1.25, 0.001);
+  b = await heard('audio-trimmer', { f: tone, s: { from: 0.5, to: 1.75 }, k: 'drop' }); near('Cut-out sound', b.duration, 1.75, 0.001);
+  b = await heard('remove-silence', { f: [L.wav(synth(5, (t) => (t < 1 || (t > 2 && t < 3) || t > 4.5 ? 0 : 0.5 * Math.sin(2 * Math.PI * 440 * t))), 'gaps.wav')], min: 0.4, keep: 0.2 }); near('Silence removed', b.duration, 2.9, 0.05);
+  b = await heard('audio-joiner', { f: [tone, tone], k: 'fade', s: 1 }); near('Joined with a crossfade', b.duration, 5, 0.001);
+  b = await heard('dtmf-generator', { t: '1', on: 1000, off: 0 });
+  const re = Float64Array.from({ length: 32768 }, (_, i) => b.getChannelData(0)[4000 + i]), im = new Float64Array(32768); snd.fft(re, im);
+  const power = [...re].slice(0, 16384).map((x, i) => [Math.hypot(x, im[i]), (i * 48000) / 32768]).sort((x, y) => y[0] - x[0]), one = power[0][1], two = power.find(([, f]) => Math.abs(f - one) > 100)[1];
+  near('Phone key 1, low tone', Math.min(one, two), 697, 2); near('Phone key 1, high tone', Math.max(one, two), 1209, 2);
+  near('Sweep ends at its last frequency', hertz(await heard('frequency-sweep', { a: 100, z: 5000, s: 4, k: 'lin' }), 0.96, 0.99), 100 + 4900 * 0.975, 40);
+  const film = await sample('webm'), look = async (id, v) => { const f = filesOf(await call(id, { f: film, ...v }))[0], input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(f) }), t = await input.getPrimaryVideoTrack(); return { shape: `${await t.getDisplayWidth()}x${await t.getDisplayHeight()}`, s: await input.computeDuration(), sound: !!(await input.getPrimaryAudioTrack()), codec: await t.getCodec() }; };
+  let c = await look('video-trim', { s: { from: 0.5, to: 1.5 } }); near('Cut video', c.s, 1, 0.08); add('Cut video keeps its sound', c.sound, 'no sound');
+  c = await look('mute-video'); add('A muted video has no sound and the same picture', !c.sound && c.codec === 'vp8' && c.shape === '320x240', c);
+  c = await look('video-crop', { a: [{ x: 0.25, y: 0, w: 0.5, h: 1 }] }); add('Cropped video', c.shape === '160x240', c);
+  c = await look('video-rotate', { t: '90' }); add('Turned video', c.shape === '240x320', c);
+  c = await look('video-speed', { x: 2 }); near('Video at double speed', c.s, 1, 0.08);
+  c = await look('video-converter', { k: 'mp4' }); add('WebM to MP4 gives H.264', c.codec === 'avc' && c.sound, c);
+
+  const font = flat(await call('font-inspector', { f: await sample('font') })).find((x) => x?.Name); add('A WOFF2 font is unpacked and read', /Noto Serif JP/.test(font?.Name) && /^WOFF2/.test(font.Format), font);
+
+  await T.open('pdf-viewer'); add('The PDF viewer starts on the first page', document.querySelector('.reader').scrollTop < 20, document.querySelector('.reader').scrollTop);
+
+  return out;
+})();

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en" data-skin="nocturne">
+<head>
+<meta charset="utf-8">
+<title>BaiserKit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">
+{
+  "imports": {
+    "pdfjs-dist": "/lib/pdfjs-dist/build/pdf.min.mjs",
+    "pdf-lib": "/lib/@cantoo/pdf-lib/dist/pdf-lib.esm.min.js",
+    "mediabunny": "/lib/mediabunny/dist/bundles/mediabunny.min.mjs",
+    "heic-to": "/lib/heic-to/dist/csp/heic-to.js",
+    "avif-encode": "/lib/@jsquash/avif/encode.js",
+    "wasm-feature-detect": "/lib/wasm-feature-detect/dist/esm/index.js",
+    "gifenc": "/lib/gifenc/dist/gifenc.esm.js",
+    "docx-preview": "/lib/docx-preview/dist/docx-preview.min.mjs",
+    "jszip": "/jszip.js",
+    "fflate": "/lib/fflate/esm/browser.js",
+    "exifr": "/lib/exifr/dist/full.esm.mjs",
+    "js-yaml": "/lib/js-yaml/dist/browser/js-yaml.esm.min.mjs",
+    "marked": "/lib/marked/lib/marked.esm.js",
+    "turndown": "/lib/turndown/lib/turndown.browser.es.js",
+    "dompurify": "/lib/dompurify/dist/purify.es.mjs",
+    "prettier/": "/lib/prettier/",
+    "svgo": "/lib/svgo/dist/svgo.browser.js",
+    "csso": "/lib/csso/dist/csso.esm.js",
+    "diff": "/lib/diff/libesm/index.js",
+    "highlight": "/lib/@highlightjs/cdn-assets/es/highlight.min.js",
+    "qrcode-generator": "/lib/qrcode-generator/dist/qrcode.mjs",
+    "wordlist": "/lib/@scure/bip39/wordlists/english.js"
+  }
+}
+</script>
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<canvas id="stars" aria-hidden="true"></canvas>
+
+<header class="hud">
+  <a class="brand" href="#/"><span class="jp" lang="ja" aria-hidden="true">ベーゼ</span> BaiserKit</a>
+  <button id="search-open" class="search-pill" type="button">Search 550 tools <kbd>Ctrl K</kbd></button>
+  <button id="theme" class="pill" type="button"></button>
+</header>
+
+<div class="frame">
+  <nav id="rail" class="rail" aria-label="Tool categories"></nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<dialog id="search" class="search" aria-label="Search tools">
+  <input id="search-input" type="search" placeholder="What do you need to do?" autocomplete="off" spellcheck="false"
+    role="combobox" aria-expanded="true" aria-controls="search-list" aria-label="Search tools">
+  <ul id="search-list" role="listbox" aria-label="Matching tools"></ul>
+</dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
