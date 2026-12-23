@@ -97,12 +97,17 @@ const NS = 'http://www.w3.org/2000/svg', XHTML = 'http://www.w3.org/1999/xhtml';
 const svgDoc = (s) => { const d = new DOMParser().parseFromString(s, 'image/svg+xml'), e = d.querySelector('parsererror'); if (e || d.documentElement.nodeName !== 'svg' || d.documentElement.namespaceURI === XHTML) fail('This is not a valid SVG.'); return d; };
 // Everything in an SVG that can start a script when a browser opens it: script elements, event attributes, links, also those that an animation sets, parts of web pages, and stylesheets that rewrite the file.
 const PLAIN = new Set('a b big blockquote body br code div em font h1 h2 h3 h4 h5 h6 hr i li ol p pre s small span strong sub sup table tbody td tfoot th thead tr u ul'.split(' '));
+// Where the HTML reader ends a drawing that is pasted into a page. What comes after would be read as part of the page.
+const ENDS = new Set([...PLAIN, ...'center dd dl dt embed head img listing menu meta nobr ruby strike tt var'.split(' ')].filter((x) => x !== 'a'));
+// If something in an SVG counts as part of a web page, whatever it says about itself.
+const inPage = (el) => { for (let up = el.parentElement; up; up = up.parentElement) { const n = up.localName.toLowerCase(); if (n === 'svg') return false; if (/^(foreignobject|title|desc)$/.test(n)) return true; } return false; };
 const nodes = (doc, kind) => { const l = [], walk = doc.createTreeWalker(doc, kind); while (walk.nextNode()) l.push(walk.currentNode); return l; };
 function active(doc) {
   const out = nodes(doc, NodeFilter.SHOW_PROCESSING_INSTRUCTION).map((el) => ({ el }));
   for (const el of doc.querySelectorAll('*')) {
     const name = el.localName.toLowerCase(), link = /^(fe)?image$/.test(name) ? /^(javascript:|vbscript:|data:text\/)/i : /^(javascript:|vbscript:|data:(?:text\/|[\w.+-]+\/[\w.+-]*xml))/i; // an SVG that is only shown as a picture runs nothing
-    if (/^(script|handler|listener)$/.test(name) || (el.namespaceURI === XHTML && !PLAIN.has(name)) || /^on/i.test(el.getAttribute('attributeName')?.trim() ?? '')) out.push({ el });
+    const web = inPage(el) ? !PLAIN.has(name) && !(name === 'svg' && el.namespaceURI === NS) : el.namespaceURI === XHTML || ENDS.has(name);
+    if (/^(script|handler|listener)$/.test(name) || web || /^on/i.test(el.getAttribute('attributeName')?.trim() ?? '')) out.push({ el });
     else for (const a of el.attributes) if (/^on/i.test(a.localName) || a.value.split(';').some((x) => link.test(x.replace(/[\0- ]+/g, '')))) out.push({ el, a });
   }
   return out;
@@ -112,9 +117,9 @@ export async function optimize(s, o = {}, signal) {
   const r = await inWorker('/svgo-worker.js', { s, o: { multipass: true, floatPrecision: o.p ?? 3, js2svg: { pretty: !!o.pretty, indent: 2 }, plugins: ['preset-default', ...(o.dims ? ['removeDimensions'] : []), ...(o.safe ? ['removeScripts'] : [])] } }, { signal, limit: 60000, late: 'This SVG takes longer than a minute, so it was stopped.' });
   if (!r || !o.safe) return r && r.value;
   const doc = svgDoc(r.value), bad = active(doc); for (const { el, a } of bad) if (a) el.removeAttributeNode(a); else el.remove();
-  // Pasted into a web page, "<![CDATA[<img …>]]>" would become a real picture, so such pieces turn into normal text.
-  const raw = nodes(doc, NodeFilter.SHOW_CDATA_SECTION); for (const n of raw) n.replaceWith(n.data);
-  return bad.length || raw.length ? new XMLSerializer().serializeToString(doc) : r.value;
+  // Pasted into a web page, "<![CDATA[<img …>]]>" would become a real picture, so such pieces turn into normal text. A comment can do the same.
+  const raw = nodes(doc, NodeFilter.SHOW_CDATA_SECTION), talk = nodes(doc, NodeFilter.SHOW_COMMENT); for (const n of raw) n.replaceWith(n.data); for (const n of talk) n.remove();
+  return bad.length || raw.length || talk.length ? new XMLSerializer().serializeToString(doc) : r.value;
 }
 // The SVG as React writes it. Whatever could be read as code there goes in as a quoted text.
 const camel = (s) => s.replace(/[-:](.)/g, (_, c) => c.toUpperCase());
