@@ -4,10 +4,13 @@ What changed in each release, grouped by type as in [Keep a Changelog](https://k
 numbers don't strictly follow [Semantic Versioning](https://semver.org): a patch release (the last number) can add small
 features too.
 
-## Unreleased
+## v0.1.0 — 2026-12-23
 
 ### Added
 
+- **Download:** BaiserKit is an app for 64-bit Windows 10 and 11. It comes as a ZIP, without an installer: unpack it, then
+  start `BaiserKit.exe`. Windows may show a warning on the first start, because the app has no digital signature. The
+  [README](https://github.com/vVKamiVv/BaiserKit#get-it) says what to do then.
 - **Tools:** 583 tools for images, PDFs, data, code, text, design, files, sound and video, with calculators, invoices,
   social media pictures and security tools. They all work without the internet.
 - **Home page:** drop a file to see tools that can open it. Search with Ctrl+K, and mark favourites with the star.

@@ -69,29 +69,44 @@ Some tools are made for people who translate, mod or port games:
 
 ## Get it
 
-There is no finished download yet, so you build the app yourself. You need 64-bit Windows 10 or 11. Install
-[Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22.12 or newer first.
+You need 64-bit Windows 10 or 11. The download is about 210 MB, and the unpacked app takes about 480 MB, because it
+brings its own browser engine. There is no installer.
 
-1. Open the Start menu, type `cmd` and press Enter. A window for typing commands opens, the Command Prompt.
-2. Type these commands, and press Enter after each one. They download BaiserKit and the libraries it uses, then build
-   the app:
+1. Open the page of the [latest release](https://github.com/vVKamiVv/BaiserKit/releases/latest). Under **Assets**, click
+   the file that ends in `-windows-x64.zip`, for example `BaiserKit-0.1.0-windows-x64.zip`.
+2. Right-click the downloaded ZIP in File Explorer, choose **Extract All…** and pick any folder. BaiserKit can't run from
+   inside the ZIP.
+3. In the folder you picked, open `BaiserKit-0.1.0` (the number is the version) and start **BaiserKit.exe**.
+
+### If Windows shows a warning
+
+On the first start, Windows may show the message "Windows protected your PC". `BaiserKit.exe` has no digital signature,
+so Windows can't tell who made it. To start BaiserKit, click **More info**, then **Run anyway**.
+
+Before that, you can check that your ZIP is the same file as the one on the release page:
+
+1. Download `SHA256SUMS.txt` from the same page and open it. It holds a long number, the checksum, and the name of the
+   ZIP.
+2. In File Explorer, open the folder with the ZIP, click the address bar, type `cmd` and press Enter. A window for typing
+   commands opens, the Command Prompt.
+3. Type this command and press Enter. If your ZIP has another name, type that name instead:
 
    ```
-   git clone https://github.com/vVKamiVv/BaiserKit.git
-   cd BaiserKit
-   npm ci
-   npm run build
+   certutil -hashfile BaiserKit-0.1.0-windows-x64.zip SHA256
    ```
 
-3. Your user folder now has a new folder, `BaiserKit`. In it, open `dist\BaiserKit-win32-x64` and start
-   **BaiserKit.exe**.
+4. Compare the number that appears with the one in `SHA256SUMS.txt`. If they differ, delete the ZIP and download it again.
 
-The folder `BaiserKit-win32-x64` takes about 480 MB, because the app brings its own browser engine. You can move the
-whole folder anywhere. If you use the entry in the right-click menu, add it again after moving, because it points to the
-old place.
+### Updating and moving
 
-BaiserKit keeps your favourites, recipes and settings in another folder, `%APPDATA%\BaiserKit`, so they stay when you
-move or rebuild the app.
+BaiserKit never goes online, so it can't tell you about a new version or update itself. To update, download the new ZIP
+from the same page, unpack it and use the new folder. You can then delete the old one.
+
+Your favourites, recipes and settings stay when you update or move the app. BaiserKit keeps them in another folder,
+`%APPDATA%\BaiserKit`.
+
+If you use the entry in the right-click menu, add it again after updating or moving, because it points to the old place.
+The button is at the bottom of the home page.
 
 ## Command line
 
@@ -123,8 +138,22 @@ screen, such as the Photo Editor, have no command.
 
 ## For developers
 
-After `npm ci`, `npm start` runs the app without building it. `npm test` opens every tool with sample files
-and compares results with known answers. It takes about a minute.
+To build the app yourself, install [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22.12 or newer. Then type
+these commands in a Command Prompt:
+
+```
+git clone https://github.com/vVKamiVv/BaiserKit.git
+cd BaiserKit
+npm ci
+npm run build
+```
+
+The finished app is then in `dist\BaiserKit-win32-x64`. `npm run release` builds the app too, and also puts the ZIP and
+`SHA256SUMS.txt` for a release in `dist`.
+
+After `npm ci`, `npm start` runs the app without building it. `npm test` opens every tool with sample files and compares
+results with known answers. It takes about a minute on a PC with many processor cores. On a smaller PC it takes longer,
+because fewer parts of the test run at once. GitHub runs the same tests on Windows for every push that changes code.
 
 <details>
 <summary><b>Where things are</b></summary>
@@ -137,7 +166,8 @@ and compares results with known answers. It takes about a minute.
 | `src/tools/` | The tools, one file for each category or subject |
 | `src/studios/` | Tools with a screen of their own |
 | `test/` | The tests, and the list of all tools |
-| `build/` | The icon, `kit.cmd` and the licence texts that ship with the app |
+| `build/` | The icon, `kit.cmd` and the licence texts that ship with the app, and the scripts that finish a build and pack a release |
+| `.github/workflows/windows.yml` | The tests that GitHub runs on Windows |
 
 </details>
 
