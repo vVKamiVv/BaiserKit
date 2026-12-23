@@ -115,7 +115,8 @@ screen, such as the Photo Editor, have no command.
 - **PowerPoint to PDF** leaves out charts, SmartArt and animations. It draws less common shapes as rectangles.
 - **Edit text** in the PDF Editor covers the old words and writes new ones on top, so the old words are still in the
   file. To really remove something, use **Redact PDF**. It turns each page with a black box into a picture, so you can no
-  longer select the text on that page.
+  longer select the text on that page. The file it saves has no bookmarks or attached files any more, and its form fields
+  can't be filled in.
 - **Making an MP4 video** needs an H.264 video encoder on your PC. Without one, BaiserKit saves a WebM video instead and
   tells you.
 - **Japanese text** in pictures is read in rows from left to right. Text in columns from top to bottom is left out.
