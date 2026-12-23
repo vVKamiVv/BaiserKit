@@ -67,6 +67,8 @@
     json: async () => L.file('[{"a":1,"b":"x"},{"a":2,"b":"y"}]', 'data.json'),
     xdelta: async () => (await import('/vcdiff.js')).makePatch(await sample('txt'), await sample('md'), { signal: new AbortController().signal, progress() {} }),
     log: async () => L.file('10.0 boot\n11.5 load\n12.0 end\n', 'run.log'),
+    frametimes: async () => L.file(`FrameTime\n${L.range(600, (i) => (i % 97 ? 16 + (i % 5) / 4 : 48)).join('\n')}\n`, 'run.csv'),
+    srt: async () => L.file('1\n00:00:00,200 --> 00:00:01,000\nHello <i>there</i>\n\n2\n00:00:01,000 --> 00:00:01,900\nこんにちは\n', 'clip.srt'),
     toml: async () => L.file('version = "1.2.0"\n', 'app.toml'),
     garbled: async () => L.file('x', 'ô·û{îΩ.txt'),
     zip: async () => L.zip([await sample('txt'), await sample('png')], 'pack.zip'),
@@ -86,6 +88,22 @@
     },
     /* ---------- sound and video ---------- */
     async wav() { const { synth } = await import('/tools/utilities.js'); return L.wav(synth(2, (t, c) => (t > 0.8 && t < 1.2 ? 0 : 0.5 * Math.sin(2 * Math.PI * (c ? 660 : 440) * t)), 2), 'tone.wav'); },
+    // A TAR in GZIP with a folder and two files.
+    async tgz() {
+      const all = []; for (const [name, body] of [['docs/', ''], ['docs/one.txt', 'one'], ['two ü.txt', 'two']]) {
+        const h = new Uint8Array(512), oct = (o, n, v) => h.set(L.utf8(v.toString(8).padStart(n - 1, '0')), o); h.set(L.utf8(name)); oct(100, 8, 0o644); oct(108, 8, 0); oct(116, 8, 0); oct(124, 12, body.length); oct(136, 12, 1.7e9); h[156] = body ? 48 : 53; h.set(L.utf8('ustar\x0000'), 257);
+        h.fill(32, 148, 156); h.set(L.utf8(`${h.reduce((a, x) => a + x, 0).toString(8).padStart(6, '0')}\0 `), 148); all.push(h); if (body) { const d = new Uint8Array(512); d.set(L.utf8(body)); all.push(d); }
+      }
+      return L.file(await new Response(new Blob([...all, new Uint8Array(1024)]).stream().pipeThrough(new CompressionStream('gzip'))).blob(), 'docs.tar.gz');
+    },
+    // 8 x 8 pixels in BC1: red, blue and the two mixes between them, from left to right.
+    dds: () => texture('DXT1', 8, 8, Array(4).fill([0x00, 0xf8, 0x1f, 0x00, 0xe4, 0xe4, 0xe4, 0xe4]).flat()),
+    // An intro of 3 s and a loop of 6 s that starts again and fades out, made of random notes.
+    async tune() {
+      let seed = 7; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, rate = 32000, b = L.audioBuffer(1, 13 * rate, rate), d = b.getChannelData(0), notes = L.range(36, () => 110 * 2 ** (Math.floor(rnd() * 36) / 12));
+      for (let i = 0; i < d.length; i++) { const t = i < 9 * rate ? i : i - 6 * rate, k = Math.floor(t / 8000), at = (t % 8000) / rate; d[i] = 0.3 * Math.sin(2 * Math.PI * notes[k] * at) * Math.exp(-6 * at) * Math.min(1, (13 * rate - i) / (3 * rate)); }
+      return L.wav(b, 'tune.wav');
+    },
     webm: () => movie('clip.webm', 'WebMOutputFormat', 'vp8', 'opus'),
     mp4: () => movie('clip.mp4', 'Mp4OutputFormat', 'avc', 'aac'),
   };
@@ -94,6 +112,12 @@
     const all = { '[Content_Types].xml': ct, '_rels/.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${main}"/></Relationships>`, ...files };
     const { zipSync } = await import('fflate');
     return L.file(zipSync(Object.fromEntries(Object.entries(all).map(([k, v]) => [k, L.utf8(k.endsWith('.xml') || k.endsWith('.rels') ? `<?xml version="1.0" encoding="UTF-8"?>${v}` : v)]))), name);
+  }
+  // A DDS file. four: its format as four letters, or the DXGI number of newer files. caps: 0xfe00 for a cube.
+  function texture(four, w, h, bytes, caps = 0) {
+    const at = typeof four === 'number' ? 148 : 128, b = new Uint8Array(at + bytes.length), d = new DataView(b.buffer), u32 = (o, v) => d.setUint32(o, v, true);
+    b.set(L.utf8('DDS ')); u32(4, 124); u32(12, h); u32(16, w); u32(76, 32); u32(80, 4); b.set(L.utf8(at === 148 ? 'DX10' : four), 84); u32(112, caps); if (at === 148) { u32(128, four); u32(132, 3); u32(140, 1); } b.set(bytes, at);
+    return L.file(b, 'wall.dds');
   }
   async function movie(name, format, video, audio) {
     const M = await import('mediabunny'), { synth } = await import('/tools/utilities.js'), c = L.canvas(320, 240), g = c.getContext('2d');
@@ -111,7 +135,7 @@
 
   /* ---------- driving ---------- */
   // Files a tool gets when its field says no more than "a picture" or "any file".
-  const GIVE = { 'qr-scanner': ['qr'], 'checksum-check': ['txt', 'png', 'sums'], 'log-compare': ['log', 'log'], 'patch-apply': ['txt', 'xdelta'], 'pdf-unlock': ['locked'], 'pdf-change-password': ['locked'], 'pdf-compare': ['pdf', 'pdf2'], 'pdf-merge': ['pdf', 'pdf2'], 'pdf-interleave': ['pdf', 'pdf2'], 'decrypt-file': ['sealed'], 'zip-browser': ['zip'], 'zip-tool': ['txt', 'png'], 'zip-create': ['txt', 'png', 'csv'], 'gif-to-png': ['gif'], 'gif-frames': ['gif'], 'duplicate-files': ['txt', 'txt', 'png'], 'file-compare': ['txt', 'csv'], 'image-compare': ['png', 'png2'], 'exif-viewer': ['jpg'], 'exif-remover': ['jpg'], 'image-metadata': ['jpg'], 'remove-metadata': ['jpg'], 'svg-to-png': ['svg'], 'batch-rename': ['txt', 'png'], 'file-type-detector': ['png', 'txt', 'zip', 'docx'], 'program-inspector': ['apk'], 'safe-replace': ['toml'], 'project-check': ['txt', 'md'], 'text-encoding': ['txt', 'csv'], 'garbled-names': ['garbled'] };
+  const GIVE = { 'qr-scanner': ['qr'], 'checksum-check': ['txt', 'png', 'sums'], 'log-compare': ['log', 'log'], 'translation-check': ['txt', 'md'], 'archive-browser': ['tgz'], 'texture-viewer': ['dds'], 'loop-finder': ['tune'], 'subtitle-converter': ['srt'], 'subtitle-burn': ['webm', 'srt'], 'frame-time-report': ['frametimes', 'frametimes'], 'patch-apply': ['txt', 'xdelta'], 'pdf-unlock': ['locked'], 'pdf-change-password': ['locked'], 'pdf-compare': ['pdf', 'pdf2'], 'pdf-merge': ['pdf', 'pdf2'], 'pdf-interleave': ['pdf', 'pdf2'], 'decrypt-file': ['sealed'], 'zip-browser': ['zip'], 'zip-tool': ['txt', 'png'], 'zip-create': ['txt', 'png', 'csv'], 'gif-to-png': ['gif'], 'gif-frames': ['gif'], 'duplicate-files': ['txt', 'txt', 'png'], 'file-compare': ['txt', 'csv'], 'image-compare': ['png', 'png2'], 'exif-viewer': ['jpg'], 'exif-remover': ['jpg'], 'image-metadata': ['jpg'], 'remove-metadata': ['jpg'], 'svg-to-png': ['svg'], 'batch-rename': ['txt', 'png'], 'file-type-detector': ['png', 'txt', 'zip', 'docx'], 'program-inspector': ['apk'], 'safe-replace': ['toml'], 'project-check': ['txt', 'md'], 'text-encoding': ['txt', 'csv'], 'garbled-names': ['garbled'] };
   const SET = { 'pdf-unlock': { password: 'open' }, 'pdf-change-password': { password: 'open', user: 'new', user2: 'new' }, 'pdf-protect': { user: 'open', user2: 'open' }, 'pdf-extract': { pages: '2, 4' }, 'pdf-delete-pages': { pages: '2-3' }, 'pdf-duplicate': { pages: '1' }, 'encrypt-file': { pw: 'pw', pw2: 'pw' }, 'decrypt-file': { pw: 'pw' }, 'encrypt-text': { pw: 'pw', pw2: 'pw' }, 'byte-search': { q: '0x4e47' }, 'binary-table': { n: 3 } };
   const BY_EXT = [['.docx', 'docx'], ['.pptx', 'pptx'], ['.xlsx', 'xlsx'], ['.ttf', 'font'], ['.pdf', 'pdf'], ['.svg', 'svg'], ['.gif', 'gif'], ['.webp', 'webp'], ['.avif', 'avif'], ['.bmp', 'bmp'], ['.jpg', 'jpg'], ['.jpeg', 'jpg'], ['.png', 'png'], ['.html', 'html'], ['.md', 'md'], ['.csv', 'csv'], ['.json', 'json'], ['.txt', 'txt']];
   const kinds = (accept) => (accept === '*' ? ['png', 'txt'] : accept.startsWith('audio/') ? ['wav', 'wav'] : accept.startsWith('video/') ? ['webm', 'webm'] : /^\.heic/.test(accept) ? [] : accept.startsWith('image/*') ? ['png', 'jpg', 'png2'] : [BY_EXT.find(([e]) => accept.split(',').some((a) => a.trim() === e || (e.length > 3 && a.trim() === `image/${e.slice(1)}`)))?.[1]].filter(Boolean));
@@ -159,6 +183,16 @@
   const flat = (r) => (r === null || r === undefined ? [] : r instanceof File || typeof r === 'string' ? [r] : Array.isArray(r) ? r.flatMap(flat) : r.$ === 'parts' ? r.list.flatMap(flat) : r.$ === 'text' ? [String(r.value)] : [r]);
   const filesOf = (r) => flat(r).filter((x) => x instanceof File);
   async function pdfText(f, password) { const d = await L.openPdf(f, password); let s = ''; for (let i = 1; i <= d.numPages; i++) s += `${(await (await d.getPage(i)).getTextContent()).items.map((x) => x.str).join(' ')}\n`; const n = d.numPages; d.loadingTask.destroy(); return { text: s, pages: n }; }
-  window.T = { open, call, sample, flat, filesOf, pdfText, L, wait, give, picture, ids: [...tools.values()].map((t) => ({ id: t.id, cat: t.cat })) };
+  // For exact.js and exact-2.js: ways to note in `out` if an answer is right.
+  const checks = (out) => {
+    const add = (name, ok, got) => out.push({ name, ok: !!ok, got: typeof got === 'string' ? got.slice(0, 300) : JSON.stringify(got)?.slice(0, 300) });
+    const is = async (name, got, want) => { try { const g = await got; add(name, g === want, `${JSON.stringify(g)} instead of ${JSON.stringify(want)}`); } catch (e) { add(name, false, e.stack); } };
+    // Everything a result shows, as one text.
+    const words = (r) => flat(r).map((x) => (x instanceof Node ? x.textContent : typeof x === 'string' ? x : x?.$ ? JSON.stringify(x, (k, v) => (v instanceof Node ? v.textContent : v)) : JSON.stringify(x, (k, v) => (v instanceof Node ? v.textContent : v)))).join(' | ');
+    const says = async (name, id, v, ...need) => { try { const s = words(await call(id, v)), miss = need.filter((n) => !s.includes(n)); add(name, !miss.length, `no ${miss.join(', ')} in: ${s}`); } catch (e) { add(name, false, e.stack); } };
+    const refuses = async (name, fn) => { try { const r = await fn(); add(name, false, `went through: ${words(r)}`); } catch (e) { add(name, e instanceof L.UserError, e.stack); } };
+    return { add, is, words, says, refuses };
+  };
+  window.T = { checks, texture, open, call, sample, flat, filesOf, pdfText, L, wait, give, picture, ids: [...tools.values()].map((t) => ({ id: t.id, cat: t.cat })) };
   return window.T.ids;
 })();

@@ -1,6 +1,6 @@
 // Image tools. Imported by app.js.
 import { area, check, code, color, group, IMG, many, note, numb, one, parts, pick, rects, rows, slide, stage, text } from '../registry.js';
-import { base, btn, canvas, clamp, clone, contain, copy, cover, crop, dataUrl, encode, esc, ext, fail, file, filtered, g2d, gif, gifFrames, h, ico, loadImage, luma, num, pixels, range, rgb, scaled, size, sum, svgFile, tick, toHex, zip } from '../lib.js';
+import { base, btn, canvas, clamp, clone, contain, copy, cover, crop, dataUrl, encode, esc, ext, fail, file, filtered, g2d, gif, gifFrames, h, ico, loadImage, luma, num, pixels, range, rgb, scaled, size, sum, svgFile, tick, toHex, UserError, zip } from '../lib.js';
 import * as fx from '../fx.js';
 import { FRAMES, backdrop, frame } from '../frames.js';
 import { CVD, fromHsl, hsl, inkOn, swatches } from '../color.js';
@@ -9,6 +9,9 @@ import { cleanAll, metaView } from './security.js';
 import { photoEditor } from '../studios/photo.js';
 import { screenshotStudio } from '../studios/screenshot.js';
 import { webcamPhoto } from '../studios/recorder.js';
+import { screenText } from '../studios/screentext.js';
+import { MODELS, modelViewer } from '../studios/model.js';
+import { LAYOUTS, NAMES, RAW, heightFor, paletteOf, png, raw, readDds, readTga } from '../textures.js';
 
 const { tool, screen } = group('images');
 const T = (id, name, desc, fields, run, tags, o = {}) => tool(id, name, desc, fields, run, { tags, ...o });
@@ -47,6 +50,33 @@ T('image-to-text', 'Text from Pictures', 'Read the words in screenshots, scans a
   if (!list.some((x) => x.text)) return note('No text found.');
   return code(list.length === 1 ? list[0].text : list.map((x) => `--- ${x.f.name} ---\n${x.text}`).join('\n\n'), `${list.length === 1 ? base(list[0].f.name) : 'text'}.txt`);
 }, 'ocr recognize scan copy japanese kanji jpg to text png to text', { slow: true });
+const NOT_RAW = /\.(?:dds|tga)$/i, bare = (v) => v.files?.some((f) => !NOT_RAW.test(f.name)), offset = (s) => { const n = Number(s.trim()); return Number.isInteger(n) && n >= 0 ? n : fail(`"${s}" is not a place in the file. Use a number such as 128 or 0x80.`); };
+async function texture(f, v) {
+  const b = new Uint8Array(await f.arrayBuffer()), dds = /\.dds$/i.test(f.name) || (b[0] === 68 && b[1] === 68 && b[2] === 83 && b[3] === 32); let x;
+  if (dds) x = readDds(b); else if (/\.tga$/i.test(f.name)) x = readTga(b);
+  else {
+    const at = offset(v.at), data = b.subarray(at), height = v.h || Math.min(16384, heightFor(data.length, v.kind, v.w)); if (!height) fail(`From byte ${at}, "${f.name}" does not have enough data for a row of ${v.w} pixels.`);
+    const h = v.h || v.layout === 'row' ? height : height - (height % 8), palette = /^p/.test(v.kind) && v.pal.trim() ? paletteOf(b.subarray(offset(v.pal)), v.palKind, v.kind === 'p8' ? 256 : 16) : null;
+    x = { pictures: [raw(data, { w: v.w, h, kind: v.kind, layout: v.layout, palette })], kind: '', mips: 1 };
+  }
+  const n = x.pictures.length, about = [NAMES[x.kind] ?? x.kind, x.mips > 1 && `${x.mips} sizes, this is the biggest`, x.cube && 'one side of a cube', x.depth > 1 && `one of ${x.depth} layers in depth`].filter(Boolean).join(' · ');
+  return Promise.all(x.pictures.map(async (p, i) => {
+    const d = p.data; if (v.alpha !== 'keep') for (let o = 0; o < d.length; o += 4) { if (v.alpha === 'only') d[o] = d[o + 1] = d[o + 2] = d[o + 3]; d[o + 3] = 255; }
+    if (v.flip) { const line = p.w * 4, turned = new Uint8Array(d.length); for (let y = 0; y < p.h; y++) turned.set(d.subarray(y * line, (y + 1) * line), (p.h - 1 - y) * line); p.data = turned; }
+    const out = await png(p, base(f.name) + (n > 1 ? `-${x.cube === 6 && n === 6 ? ['right', 'left', 'top', 'bottom', 'front', 'back'][i] : i + 1}` : '')); out.info = [`${p.w} × ${p.h}`, about].filter(Boolean).join(' · '); return out;
+  }));
+}
+T('texture-viewer', 'Texture Viewer', 'See game textures and save them as PNG: DDS, TGA and raw pixels, also from PSP and 3DS', {
+  files: many('Drop textures', '*', { hint: 'DDS and TGA files open by themselves. For other files you choose how to read the pixels.' }),
+  kind: pick('Pixels', RAW, 'r8g8b8a8', { when: bare }), layout: pick('Order', LAYOUTS, 'row', { when: bare }), w: numb('Width', 256, { min: 1, max: 16384, when: bare }), h: numb('Height', 0, { min: 0, max: 16384, when: bare, hint: '0 means as many rows as the file has.' }),
+  at: text('Pixels start at byte', '', { def: '0', when: bare, hint: 'A number such as 128 or 0x80.' }), pal: text('Palette starts at byte', '', { when: (v) => bare(v) && /^p/.test(v.kind), hint: 'Empty shows the places in the palette as grey.' }), palKind: pick('Palette colors', RAW.filter(([k]) => /^[rba]\d.*[rgb]\d/.test(k)), 'r8g8b8a8', { when: (v) => bare(v) && /^p/.test(v.kind) && v.pal.trim() }),
+  alpha: pick('See-through parts', [['keep', 'Keep'], ['solid', 'Make solid'], ['only', 'Show only them, white = solid']]), flip: check('Turn upside down'),
+}, async (v, ctx) => {
+  const bad = [], out = await each(v.files, ctx, (f) => texture(f, v).catch((e) => { if (v.files.length === 1 || !(e instanceof UserError)) throw e; bad.push({ File: f.name, Problem: e.message }); return []; }));
+  return bad.length ? parts(...out, `${num(bad.length)} of ${num(v.files.length)} files could not be opened:`, rows(bad)) : out;
+}, 'dds tga dxt bc1 bc3 bc7 etc1 swizzle unswizzle morton tile psp 3ds game raw convert png', { layout: 'stack' });
+screen('model-viewer', '3D Model Viewer', 'See GLB, glTF, OBJ and STL models from every side and take pictures of them', modelViewer, { accept: MODELS, tags: '3d mesh gltf glb obj stl render screenshot animation wireframe' });
+screen('screen-text', 'Read Screen Text', 'Mark a part of a window or a screen and get its words, in English or Japanese', screenText, { tags: 'ocr capture window game visual novel copy japanese' });
 
 /* ---------- the big ones ---------- */
 screen('photo-editor', 'Photo Editor', 'Crop, light, colour, filters, text, drawing and layers', photoEditor, { accept: IMG, tags: 'edit retouch adjust' });

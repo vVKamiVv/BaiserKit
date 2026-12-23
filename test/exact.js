@@ -1,14 +1,9 @@
-// Answers that must be exactly right. Runs inside the app after page.js. Gives back [{ name, ok, got }].
+// Answers that must be exactly right. Runs inside the app after page.js. Gives back [{ name, ok, got }]. exact-2.js has more of them.
 // The expected values come from published test vectors or were worked out outside the app.
 (async () => {
   const { call, sample, flat, filesOf, pdfText, L } = T, out = [];
   const [sec, hash, util, doc, office, P, scan, js] = await Promise.all(['/tools/security.js', '/hash.js', '/tools/utilities.js', '/studios/document.js', '/office.js', '/pdf.js', '/studios/scanner.js', '/csv.js'].map((x) => import(x)));
-  const add = (name, ok, got) => out.push({ name, ok: !!ok, got: typeof got === 'string' ? got.slice(0, 300) : JSON.stringify(got)?.slice(0, 300) });
-  const is = async (name, got, want) => { try { const g = await got; add(name, g === want, `${JSON.stringify(g)} instead of ${JSON.stringify(want)}`); } catch (e) { add(name, false, e.stack); } };
-  // Everything a result shows, as one text.
-  const words = (r) => flat(r).map((x) => (x instanceof Node ? x.textContent : typeof x === 'string' ? x : x?.$ ? JSON.stringify(x, (k, v) => (v instanceof Node ? v.textContent : v)) : JSON.stringify(x, (k, v) => (v instanceof Node ? v.textContent : v)))).join(' | ');
-  const says = async (name, id, v, ...need) => { try { const s = words(await call(id, v)), miss = need.filter((n) => !s.includes(n)); add(name, !miss.length, `no ${miss.join(', ')} in: ${s}`); } catch (e) { add(name, false, e.stack); } };
-  const refuses = async (name, fn) => { try { const r = await fn(); add(name, false, `went through: ${words(r)}`); } catch (e) { add(name, e instanceof L.UserError, e.stack); } };
+  const { add, is, words, says, refuses } = T.checks(out);
 
   /* ---------- hashes, codes and encryption ---------- */
   const abc = L.utf8('abc');
@@ -324,7 +319,7 @@
   location.hash = '#/c-array'; await T.wait(400); const way = main.querySelector('form select'); way.value = 'from'; way.dispatchEvent(new Event('change')); await T.wait(700);
   add('C array to text without a file', /^Hello!$/m.test(shown()), shown());
 
-  await T.open('pdf-viewer'); add('The PDF viewer starts on the first page', document.querySelector('.reader').scrollTop < 20, document.querySelector('.reader').scrollTop);
+  await T.open('pdf-viewer'); const reader = () => document.querySelector('.reader'); for (let i = 0; i < 100 && !reader()?.querySelector('canvas'); i++) await T.wait(50); add('The PDF viewer starts on the first page', reader()?.scrollTop < 20, `scrolled to ${reader()?.scrollTop}`);
 
   return out;
 })();

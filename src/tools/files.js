@@ -1,6 +1,7 @@
 // File and ZIP tools. Imported by app.js.
-import { area, check, code, group, many, note, numb, one, parts, pick, rows, text } from '../registry.js';
+import { area, check, code, group, many, note, numb, one, parts, pass, pick, rows, text } from '../registry.js';
 import { bad, base, btn, bytesOf, deutf8, ext, fail, file, h, hex, loadImage, num, openPdf, save, size, sum, tick, videoEl, clock, zip } from '../lib.js';
+import { contents, take } from '../archive.js';
 import { hashFile, KINDS, md5, sha } from '../hash.js';
 import { at as address, changes } from '../bytes.js';
 import { chart, diffView } from '../views.js';
@@ -59,7 +60,7 @@ export async function entries(f) {
 }
 export async function unpack(f, names) {
   const { unzipSync } = await import('fflate'), want = names && new Set(names), l = await entries(f);
-  if (l.locked) fail('This ZIP is protected with a password. The app can\'t open those yet. Windows or 7-Zip can.');
+  if (l.locked) fail('This ZIP is protected with a password. Open it with the Archive Browser.');
   const total = sum(l.filter((e) => !want || want.has(e.name)).map((e) => e.size));
   if (total > 2 ** 31) fail(`Unpacked this would be ${size(total)}, which is more than the app can hold at once.`);
   try { return Object.entries(unzipSync(await bytesOf(f), { filenameDecoder: l.reader, filter: (e) => !e.name.endsWith('/') && (!want || want.has(e.name)) })).map(([n, d]) => { const x = file(d, n.split('/').pop()); x.path = n; return x; }); } catch (e) { return fail(`Unpacking failed: ${e.message}`); }
@@ -72,6 +73,15 @@ const LEVEL = pick('Compression', [['6', 'Normal'], ['9', 'Smallest'], ['1', 'Fa
 const pack = async (l, name, level) => { const z = await zip(l, `${(name || 'archive').replace(/\.zip$/i, '').replace(/[\\/:*?"<>|]/g, '-')}.zip`, +level); const n = sum(l.map((f) => f.size)); return parts(z, `${num(l.length)} files, ${size(n)} → ${size(z.size)}`); };
 T('zip-create', 'Create ZIP', 'Pack files into one ZIP', { f: many('Drop files or a folder', '*', { together: true }), name: text('Name', 'archive'), level: LEVEL }, (v) => pack(v.f, v.name, v.level), 'compress archive pack', { go: 'Pack' });
 T('zip-browser', 'ZIP Browser', 'Look inside a ZIP and save single files', { f: one('Drop a ZIP', '.zip,.docx,.xlsx,.pptx,.jar,.apk,.epub,.odt,.cbz') }, (v) => browse(v.f), 'archive open extract');
+T('archive-browser', 'Archive Browser', 'Look inside 7z, RAR, TAR and other archives, and save what you need', {
+  f: one('Drop an archive', '.7z,.rar,.tar,.gz,.tgz,.xz,.txz,.bz2,.tbz2,.zst,.zip,.cab,.iso,.lzh,.arj,.wim,.rpm,.deb,.cpio,.z'), pw: pass('Password (if it has one)'), mode: pick('Do', [['look', 'Look inside'], ['out', 'Unpack everything']]),
+}, async (v, ctx) => {
+  const l = await contents(v.f, v.pw, ctx); if (!l) return null;
+  const files = l.items.filter((e) => !e.dir); if (!files.length) return note('This archive is empty.');
+  if (v.mode === 'out') return take(v.f, v.pw, files, null, ctx);
+  const get = (e) => btn('Save', async (ev) => { ev.target.disabled = true; try { const [x] = await take(v.f, v.pw, files, [e.name]); if (x) save(x); } finally { ev.target.disabled = false; } }, { class: 'btn small', 'aria-label': `Save ${e.name}` });
+  return parts({ Kind: l.type, Files: num(files.length), Unpacked: size(sum(files.map((e) => e.size))), Packed: size(v.f.size), ...(files.some((e) => e.locked) ? { Protected: 'with a password' } : {}) }, rows(files.map((e) => ({ File: e.name, Size: size(e.size), Changed: e.time, ' ': get(e) })), { limit: 2000 }), l.problem && `7-Zip says: ${l.problem}`);
+}, '7z rar tar gz xz bz2 zst iso cab extract unpack unzip password 7-zip', { go: 'Open' });
 T('zip-tool', 'ZIP Tool', 'Pack files, or unpack a ZIP', { mode: pick('Do', [['in', 'Pack files'], ['out', 'Unpack ZIP files']]), f: many('Drop files', '*'), level: { ...LEVEL, when: (v) => v.mode === 'in' } }, async (v) => { if (v.mode === 'in') return pack(v.f, v.f.length === 1 ? base(v.f[0].name) : 'archive', v.level); const out = []; for (const f of v.f) out.push(...await unpack(f)); return out.length ? out : note('This ZIP is empty.'); }, 'archive unzip extract', { go: 'Go' });
 
 /* ---------- looking at files ---------- */

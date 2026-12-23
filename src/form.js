@@ -389,6 +389,7 @@ export function mountForm(tool, root, { files = [] } = {}) {
   const waits = tool.go && (wantsFile || tool.slow);
   const idle = (msg) => { clearResult(host); host.append(h('div', { class: 'empty' }, msg)); };
 
+  const example = () => Object.values(fields).some((f) => !f.el.hidden && f.example?.());
   async function prepare() {
     const v = values();
     for (const f of Object.values(fields)) if (f.def.when) f.el.hidden = !f.def.when(v);
@@ -413,10 +414,10 @@ export function mountForm(tool, root, { files = [] } = {}) {
     const bar = h('progress', { max: 1 }), msg = h('span', {}, 'Working…');
     const busyTimer = setTimeout(() => { if (mine === run) { clearResult(host); host.append(h('div', { class: 'busy' }, msg, bar, waits && h('div', {}, btn('Cancel', () => { run++; ctl.abort(); idle('Cancelled.'); })))); } }, 150);
     try {
-      const r = await tool.run(v, { signal: ctl.signal, example: Object.values(fields).some((f) => f.example?.()), progress: (p, m) => { if (Number.isFinite(p)) bar.value = p; if (m) msg.textContent = m; } });
+      const r = await tool.run(v, { signal: ctl.signal, example: example(), progress: (p, m) => { if (Number.isFinite(p)) bar.value = p; if (m) msg.textContent = m; } });
       if (mine !== run) return;
       clearResult(host);
-      tag.hidden = !Object.values(fields).some((f) => f.example?.());
+      tag.hidden = !example();
       show(host, r);
     } catch (e) { if (mine === run) problem(e); } finally { clearTimeout(busyTimer); }
   }

@@ -583,3 +583,13 @@ log-compare
 patch-apply
 patch-make
 image-to-text
+folder-compare
+translation-check
+frame-time-report
+subtitle-converter
+subtitle-burn
+screen-text
+loop-finder
+texture-viewer
+archive-browser
+model-viewer

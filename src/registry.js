@@ -52,4 +52,4 @@ export const html = (value) => ({ $: 'html', value });
 export const rows = (list, o = {}) => ({ $: 'rows', list, ...o });
 export const stage = (el) => ({ $: 'stage', el });
 // A plain string among the parts is a short remark, not a result to copy.
-export const parts = (...list) => ({ $: 'parts', list: list.filter((x) => x !== null && x !== undefined && x !== false).map((x) => (typeof x === 'string' ? note(x) : x)) });
+export const parts = (...list) => ({ $: 'parts', list: list.filter((x) => x !== null && x !== undefined && x !== false && x !== '').map((x) => (typeof x === 'string' ? note(x) : x)) });

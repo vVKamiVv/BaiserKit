@@ -2,13 +2,13 @@
   "name": "baiserkit",
   "productName": "BaiserKit",
   "version": "0.1.0",
-  "description": "573 offline tools for images, PDFs, data, code, text and media",
+  "description": "583 offline tools for images, PDFs, data, code, text and media",
   "private": true,
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node test/all.js",
-    "build": "electron-packager . BaiserKit --platform=win32 --arch=x64 --out=dist --overwrite --asar --icon=build/icon.ico --app-copyright=\"BaiserKit, made with Electron\" --win32metadata.CompanyName=BaiserKit --win32metadata.FileDescription=BaiserKit --ignore=\"^/(test|dist|build|\\.claude)($|/)\" --ignore=\"^/node_modules/(@napi-rs|@types|heic-to/src|heic-to/dist/(iife|next)|pdfjs-dist/(legacy|image_decoders|types|web)|mediabunny/src|@cantoo/pdf-lib/(src|cjs|es)|svgo/node_modules|culori|@highlightjs/cdn-assets/(styles|languages)|onnxruntime-(common|web/(lib|docs))|protobufjs|@protobufjs|flatbuffers|platform|guid-typescript|long|comlink|@mediabunny/mp3-encoder/(src|dist/modules)|@tesseract.js-data/eng/4.0.0)($|/)\" --ignore=\"^/node_modules/onnxruntime-web/dist/(?!ort\\.wasm\\.min\\.mjs$|ort-wasm-simd-threaded\\.(mjs|wasm)$)\" --ignore=\"^/node_modules/@mediabunny/mp3-encoder/dist/bundles/(?!.*\\.min\\.mjs$)\" --ignore=\"\\.(map|d\\.ts|d\\.mts|d\\.cts)$\" && node build/licences.js"
+    "build": "electron-packager . BaiserKit --platform=win32 --arch=x64 --out=dist --overwrite --asar --icon=build/icon.ico --app-copyright=\"BaiserKit, made with Electron\" --win32metadata.CompanyName=BaiserKit --win32metadata.FileDescription=BaiserKit --ignore=\"^/(test|dist|build|\\.claude)($|/)\" --ignore=\"^/node_modules/(@napi-rs|@types|heic-to/src|heic-to/dist/(iife|next)|pdfjs-dist/(legacy|image_decoders|types|web)|mediabunny/src|@cantoo/pdf-lib/(src|cjs|es)|svgo/node_modules|culori|@highlightjs/cdn-assets/(styles|languages)|onnxruntime-(common|web/(lib|docs))|protobufjs|@protobufjs|flatbuffers|platform|guid-typescript|long|comlink|@mediabunny/mp3-encoder/(src|dist/modules)|@tesseract.js-data/eng/4.0.0|readline-sync|7z-wasm/(bin|cli\\.js|7zz\\.umd\\.js)|three/(src|examples/jsm/libs/draco/(gltf|draco_decoder\\.js)))($|/)\" --ignore=\"^/node_modules/onnxruntime-web/dist/(?!ort\\.wasm\\.min\\.mjs$|ort-wasm-simd-threaded\\.(mjs|wasm)$)\" --ignore=\"^/node_modules/three/(build/(?!three\\.(module|core)\\.js$)|examples/jsm/(?!(controls|environments|libs|loaders|utils)($|/))|examples/jsm/[a-z]+/(?!draco($|/)|(OrbitControls|RoomEnvironment|meshopt_decoder\\.module|(GLTF|OBJ|MTL|STL|DRACO)Loader|BufferGeometryUtils|SkeletonUtils)\\.js$))\" --ignore=\"^/node_modules/@mediabunny/mp3-encoder/dist/bundles/(?!.*\\.min\\.mjs$)\" --ignore=\"\\.(map|d\\.ts|d\\.mts|d\\.cts)$\" && node build/licences.js"
   },
   "dependencies": {
     "@cantoo/pdf-lib": "2.11.1",
@@ -20,6 +20,7 @@
     "@noble/hashes": "2.5.0",
     "@scure/bip39": "2.5.0",
     "@tesseract.js-data/eng": "1.0.0",
+    "7z-wasm": "1.2.0",
     "csso": "5.0.5",
     "diff": "9.0.0",
     "docx-preview": "0.4.1",
@@ -42,6 +43,7 @@
     "sql-formatter": "15.10.1",
     "svgo": "4.1.0",
     "tesseract-wasm": "0.11.0",
+    "three": "0.188.0",
     "turndown": "7.2.5"
   },
   "devDependencies": {

@@ -8,6 +8,7 @@ const { packages } = JSON.parse(readFileSync(path.join(root, 'package-lock.json'
 const parts = [`BaiserKit contains the software and fonts below, unchanged. Each keeps its own licence.
 
 heic-to (LGPL-3.0, with libheif and libde265), @mediabunny/mp3-encoder (with LAME, LGPL-2.0, https://lame.sourceforge.io),
+7z-wasm (7-Zip as WebAssembly, LGPL-2.1 or later, used here under LGPL-3.0; source: https://github.com/use-strict/7z-wasm and https://www.7-zip.org),
 the Meiki models in src/models (LGPL-3.0) and mediabunny (MPL-2.0) are used as separate files. To put in your own version, unpack resources/app.asar with "npx @electron/asar extract", replace the files and pack it again.`];
 
 for (const [where, p] of Object.entries(packages)) {
@@ -24,6 +25,9 @@ parts.push(`LAME (inside @mediabunny/mp3-encoder)\nLGPL-2.0\nhttps://lame.source
   `ONNX Runtime (inside onnxruntime-web)\nMIT\nhttps://github.com/microsoft/onnxruntime\n\n${own('onnxruntime.txt')}`,
   `Leptonica (inside tesseract-wasm)\nBSD-2-Clause\nhttps://github.com/DanBloomberg/leptonica\n\n${own('leptonica.txt')}`,
   `Tesseract (inside tesseract-wasm) and its English data (inside @tesseract.js-data/eng)\nApache-2.0\nhttps://github.com/tesseract-ocr\n\n${own('apache-2.0.txt')}`,
+  `unRAR (inside 7z-wasm). Its code may not be used to develop a RAR (WinRAR) compatible archiver.\n\n${text('node_modules', '7z-wasm', 'unRarLicense.txt')}`,
+  `Draco (Google), inside three\nApache-2.0\nhttps://github.com/google/draco\n\nThe text of the licence is the same as for Tesseract above.`,
+  `meshoptimizer (Arseny Kapoulkine), inside three\nMIT\nhttps://github.com/zeux/meshoptimizer\n\nCopyright (c) 2016-2026 Arseny Kapoulkine\n\n${own('onnxruntime.txt').replace(/^[^]*?(?=Permission is hereby)/, '')}`,
   `Meiki text models\nLGPL-3.0\n\n${text('src', 'models', 'README.txt')}\n\n${text('node_modules', 'heic-to', 'LICENSE').replace(/^[^]*?(?= *GNU LESSER)/, '')}\n\n${own('gpl-3.0.txt')}`);
 writeFileSync(out, parts.join(`\n\n${'='.repeat(100)}\n\n`).replace(/\r?\n/g, '\r\n'));
 copyFileSync(path.join(__dirname, 'kit.cmd'), path.join(path.dirname(out), 'kit.cmd'));

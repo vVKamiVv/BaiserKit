@@ -12,6 +12,7 @@ import './tools/files.js';
 import './tools/binary.js';
 import './tools/project.js';
 import './tools/japanese.js';
+import './tools/compare.js';
 import './tools/utilities.js';
 import './tools/business.js';
 import './tools/social.js';

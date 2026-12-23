@@ -1,8 +1,13 @@
 // Audio and video tools. Imported by app.js.
-import { AUD, check, color, group, many, numb, one, parts, pick, rects, slide, span, stage, text, tools, VID } from '../registry.js';
-import { audioBuffer, base, canvas, clamp, clock, clone, decodeAudio, encode, ext, fail, file, gif, num, range, size, sum, wav } from '../lib.js';
+import { AUD, check, color, group, many, note, numb, one, parts, pick, rects, rows, slide, span, stage, text, tools, VID } from '../registry.js';
+import { audioBuffer, base, btn, bytesOf, canvas, clamp, clock, clone, decodeAudio, encode, ext, fail, file, gif, num, range, save, size, sum, wav } from '../lib.js';
 import { db, drawSpectrum, drawWave, faster, loudness, peak, pieces, pitch, reread, rms, stretch, toChannels } from '../sound.js';
+import { readText } from '../bytes.js';
+import { FONTS } from '../fx.js';
+import { findLoops, tagLoop, wavLoop } from '../loops.js';
+import { cuesOf, drawSubs, KINDS as SUBS, readSubs, steps, writeSubs } from '../subtitles.js';
 import { each } from './images.js';
+import { seconds } from './project.js';
 import { synth, WAVES } from './utilities.js';
 import { screenRecorder, voiceRecorder, webcamRecorder } from '../studios/recorder.js';
 
@@ -226,6 +231,42 @@ tool('dtmf-generator', 'Phone Tone Generator', 'The dial tones of phone keys', {
   return wav(synth(keys.length * step, (t) => { const i = Math.min(keys.length - 1, Math.floor(t / step)), x = t - i * step, p = pair[i]; return p && x < on ? (Math.sin(2 * Math.PI * p[0] * x) + Math.sin(2 * Math.PI * p[1] * x)) * 0.5 * Math.min(1, x / edge, (on - x) / edge) * (v.vol / 100) : 0; }, 1, 0.001), 'phone-tones.wav');
 }, { tags: 'dtmf dial telephone touch tone' });
 
+/* ---------- loops ---------- */
+// The same file with its loop points in it: LOOPSTART and LOOPLENGTH in OGG, Opus and FLAC, a loop chunk in WAV. Nothing is encoded anew.
+async function withLoop(f, b, l) {
+  const { audio } = await source(f, 'audio'), k = (await audio.getSampleRate()) / b.sampleRate, at = [l.start, l.end].map((x) => Math.round(x * k)), name = `${base(f.name)}-loop`, bytes = await bytesOf(f);
+  if (ext(f.name) === 'wav') return file(wavLoop(bytes, ...at), `${name}.wav`);
+  const tagged = tagLoop(bytes, ...at);
+  return tagged ? file(tagged, `${name}.${ext(f.name)}`, f.type) : file(wavLoop(await bytesOf(wav(b, 'x.wav')), l.start, l.end), `${name}.wav`);
+}
+let hush = () => {};
+// Plays the last seconds before the jump and then goes round and round, until the button is pressed again or gone.
+function listen(b, l) {
+  const button = btn('Listen', () => {
+    if (button.textContent === 'Stop') { hush(); return; }
+    hush();
+    const ac = new AudioContext(), s = ac.createBufferSource(), gone = setInterval(() => { if (!button.isConnected) hush(); }, 300);
+    s.buffer = b; s.loop = true; s.loopStart = l.start / b.sampleRate; s.loopEnd = l.end / b.sampleRate; s.connect(ac.destination); s.start(0, Math.max(0, s.loopEnd - 4)); button.textContent = 'Stop';
+    hush = () => { clearInterval(gone); ac.close(); button.textContent = 'Listen'; hush = () => {}; };
+  }, { class: 'btn small' });
+  return button;
+}
+tool('loop-finder', 'Loop Finder', 'Finds where game music starts over, plays the loop, and saves its points in the file', {
+  f: SND, how: pick('Loop points', [['auto', 'Find them'], ['own', 'I know them']]), min: numb('Loop is at least (seconds)', 10, { min: 1, when: (v) => v.how === 'auto' }),
+  a: text('Start', '0', { def: '0', when: (v) => v.how === 'own', hint: 'A time such as 0:12.5, or a sample such as 551250.' }), z: text('End', '', { when: (v) => v.how === 'own', hint: 'The first sample that is not played any more. Empty means the end of the file.' }),
+}, async (v, ctx) => {
+  const b = await pcm(v.f), at = (s, none) => { const t = s.trim(), n = !t ? none : /^\d+$/.test(t) ? +t : Math.round(seconds(t) * b.sampleRate); return Number.isFinite(n) ? n : fail(`"${t}" is not a time such as 0:12.5 or a sample such as 551250.`); };
+  let l = v.how === 'own' ? [{ start: at(v.a, 0), end: at(v.z, b.length) }] : await findLoops(b, { min: v.min, ctx });
+  if (ctx.signal.aborted) return null;
+  if (v.how === 'own' && !(l[0].start < l[0].end && l[0].end <= b.length)) fail(`The end has to come after the start, and the file has ${num(b.length)} samples.`);
+  if (!l.length) return note(`Nothing that is at least ${num(v.min)} seconds long comes back in this file. If the file holds the music just once, from its first to its last sample, choose "I know them" and leave the end empty.`);
+  const c = drawWave(b, 900, 120, css('--accent-ink')), g = c.getContext('2d'), x = (n) => (n / b.length) * c.width, best = l[0]; g.fillStyle = css('--gold'); g.globalAlpha = 0.25; g.fillRect(x(best.start), 0, x(best.end - best.start), c.height); g.globalAlpha = 1; for (const n of [best.start, best.end]) g.fillRect(Math.min(c.width - 2, x(n)), 0, 2, c.height);
+  const time = (n) => clock(Math.round((n / b.sampleRate) * 1000) / 1000), same = (x) => (x.same === undefined ? '–' : `${x.same > 0.9995 ? 'the same' : `${num(x.same * 100, 1)}% the same`} for ${num(x.run, 1)} s${x.whole ? ', up to the end' : ''}`), out = await withLoop(v.f, b, best);
+  out.info = `loop ${time(best.start)} to ${time(best.end)}`;
+  return parts(stage(c), rows(l.map((x) => ({ Start: time(x.start), End: time(x.end), Length: time(x.end - x.start), 'Start sample': num(x.start), 'End sample': num(x.end), 'After the jump': same(x), ' ': listen(b, x), '  ': btn('Save', async () => save(await withLoop(v.f, b, x)), { class: 'btn small' }) })), { name: 'loops' }), out,
+    `The gold part is ${l.length > 1 ? 'the first loop of the list, and the file above has its points' : 'the loop, and the file above has its points'}. "Listen" starts 4 seconds before the jump. ${ext(out.name) !== 'wav' ? 'The points are the tags LOOPSTART and LOOPLENGTH, counted in samples.' : 'The points are a loop chunk (smpl) in the WAV file, which samplers and game engines read.'}`);
+}, { tags: 'seamless bgm game music loopstart looplength smpl repeat', go: 'Find the loop', layout: 'stack' });
+
 /* ---------- video ---------- */
 V('video-trim', 'Trim Video', 'Keep one part of a video', { s: span('Part to keep', film), how: pick('Cut', [['exact', 'Exact, encodes the video again'], ['fast', 'Fast and without loss, may start a little earlier']]) }, async (v, ctx) => {
   const { from, to } = chosen(v.s), s = await source(v.f, 'video');
@@ -312,6 +353,42 @@ V('video-speed', 'Change Video Speed', 'Slow motion or time-lapse', { x: slide('
   const r = file(out.target.buffer, `${base(v.f.name)}-${v.x}x.${kind}`); r.info = clock(s.length / v.x);
   return parts(r, kindOf(v.f) === 'mp4' && !mp4 ? FALLBACK : null);
 }, 'slow motion fast forward timelapse', { go: 'Change the speed' });
+
+/* ---------- subtitles ---------- */
+const SUB = '.srt,.vtt,.ass,.ssa', subsOf = async (f) => readSubs(readText(await bytesOf(f))?.text ?? fail(`"${f.name}" is not a text file.`));
+tool('subtitle-converter', 'Subtitle Converter', 'SRT, VTT and ASS into each other, and the timing moved or stretched', {
+  f: many('Drop subtitles', SUB), to: pick('Save as', [['same', 'The same format'], ...Object.entries(SUBS)], 'srt'),
+  how: pick('Timing', [['keep', 'As it is'], ['shift', 'Move it'], ['fit', 'Fit the first and the last line']]), by: numb('Move by (seconds)', 1, { when: (v) => v.how === 'shift', hint: 'A minus makes the subtitles come earlier.' }),
+  a: text('First line starts at', '', { when: (v) => v.how === 'fit', hint: 'Such as 0:12.5. For subtitles that drift more and more.' }), z: text('Last line starts at', '', { when: (v) => v.how === 'fit', hint: 'Such as 1:32:10' }),
+}, (v, ctx) => each(v.f, ctx, async (f) => {
+  const subs = await subsOf(f), kind = v.to === 'same' ? subs.kind : v.to, shown = cuesOf(subs); let move = (t) => t;
+  if (v.how === 'shift') move = (t) => t + v.by;
+  if (v.how === 'fit') {
+    const [a, z] = [seconds(v.a), seconds(v.z)], from = shown[0].from, to = shown.at(-1).from;
+    if (!(z > a)) fail('Fill in when the first and the last line start, such as 0:12.5 and 1:32:10.');
+    if (!(to > from)) fail(`"${f.name}" has only one line, so move it instead.`);
+    move = (t) => a + ((t - from) * (z - a)) / (to - from);
+  }
+  const { text: t, gone, count } = writeSubs(subs, kind, move), name = `${base(f.name)}.${kind === 'ass' && ext(f.name) === 'ssa' && v.to === 'same' ? 'ssa' : kind}`, out = file(t, name === f.name ? `${base(f.name)}-new.${kind}` : name, 'text/plain');
+  out.info = `${num(count)} subtitles${gone ? `, ${num(gone)} left out because they ended before the start` : ''}`;
+  return out;
+}), { tags: 'srt vtt webvtt ass ssa shift delay sync captions timing', go: 'Convert' });
+V('subtitle-burn', 'Burn In Subtitles', 'Writes subtitles into the picture of a video, so that every player shows them', {
+  s: one('Drop the subtitles', SUB), font: pick('Font', FONTS, 'Arial'), size: slide('Letter size (% of the height)', 6, 2, 14, 0.5), color: color('Color', '#ffffff'), look: pick('Behind the letters', [['line', 'Black outline'], ['box', 'Dark box']]),
+}, async (v, ctx) => {
+  const s = await source(v.f, 'video'), [w, ht] = await shape(s.video), subs = await subsOf(v.s), list = steps(cuesOf(subs)), px = (ht * v.size) / 100;
+  if (!list.some((x) => x.from < s.length)) fail('All subtitles start after the end of the video. Move them with the Subtitle Converter first.');
+  const [W, H] = [even(w), even(ht)], c = canvas(W, H), g = c.getContext('2d'), layer = canvas(W, H), top = layer.getContext('2d'), look = { font: v.font, size: px, color: v.color, line: v.look === 'line' ? Math.max(1.5, px / 14) : 0, box: v.look === 'box', edge: ht * 0.05 };
+  let now = null;
+  const r = await remake(v.f, ctx, { tail: '-subtitles', video: { allowTransformationMetadata: false, process(sample) {
+    const t = sample.timestamp + 1e-4, step = list.find((x) => x.from <= t && x.to > t) ?? null; sample.draw(g, 0, 0, W, H);
+    if (step !== now) { now = step; top.clearRect(0, 0, W, H); if (step) drawSubs(top, W, H, step.cues, look); }
+    if (step) g.drawImage(layer, 0, 0);
+    return c;
+  } } });
+  if (r && subs.kind === 'ass') r.notes.push('Colors, bold, italics and the place on the screen are kept. Fonts, movement and other effects of ASS files are not.');
+  return give(r);
+}, 'hardsub hard subtitles captions srt vtt ass embed', { go: 'Burn them in' });
 
 tool('video-inspector', 'Video Inspector', 'Size, length, codecs and tags of a video', { f: CLIP }, async (v) => {
   const { input, video: t, audio, length } = await source(v.f), [tags, art] = await tagsOf(input);

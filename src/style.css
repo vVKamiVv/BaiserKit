@@ -217,6 +217,7 @@ progress::-webkit-progress-value { background: var(--accent); }
 .prose img { max-width: 100%; }
 .stage { display: grid; place-items: center; min-height: 240px; padding: 1.4rem; border: 1px solid var(--soft); background: var(--check); overflow: auto; }
 .stage > * { max-width: 100%; }
+canvas.model { display: block; width: 100%; height: min(68vh, 760px); border: 1px solid var(--soft); background: var(--check); cursor: grab; touch-action: none; }
 .stage svg { max-width: 100%; height: auto; }
 
 /* rectangle picker */

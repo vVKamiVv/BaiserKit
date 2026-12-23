@@ -2,7 +2,7 @@
 import { btn, clock, encode, file, h, range, save, size, toast, useBtn, wav, decodeAudio, canvas, UserError } from '../lib.js';
 
 const stamp = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 19).replace(/[T:]/g, '-'); };
-const why = (e) => (e.name === 'NotAllowedError' ? 'Windows did not allow it. Look in Settings > Privacy & security > Camera or Microphone.' : e.name === 'NotFoundError' ? 'No camera or microphone was found.' : e.name === 'NotReadableError' ? 'Another program is using the camera or microphone.' : e.message);
+export const why = (e) => (e.name === 'NotAllowedError' ? 'Windows did not allow it. Look in Settings > Privacy & security > Camera or Microphone.' : e.name === 'NotFoundError' ? 'No camera or microphone was found.' : e.name === 'NotReadableError' ? 'Another program is using the camera or microphone.' : e.message);
 async function devices(kind) { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === kind && d.deviceId); }
 const choose = (label, list, none) => h('select', { 'aria-label': label }, none && h('option', { value: '' }, none), list.map((d, i) => h('option', { value: d.deviceId }, d.label || `${label} ${i + 1}`)));
 
@@ -71,10 +71,10 @@ async function seekable(blob, name) {
     return file(out.target.buffer, `${name}.webm`);
   } catch (e) { console.info('Saved as recorded:', e.message); return file(blob, `${name}.webm`, blob.type); }
 }
-async function pickSource() {
+export async function pickSource(title = 'What do you want to record?') {
   const list = await window.desk.screens();
   return new Promise((ok) => {
-    const d = h('dialog', { class: 'search', style: { padding: '1rem', width: 'min(860px, 92vw)' }, 'aria-label': 'What do you want to record?' }, h('h2', {}, 'What do you want to record?'),
+    const d = h('dialog', { class: 'search', style: { padding: '1rem', width: 'min(860px, 92vw)' }, 'aria-label': title }, h('h2', {}, title),
       h('div', { class: 'files', style: { margin: '1rem 0', maxHeight: '60vh', overflow: 'auto' } }, list.map((s) => h('button', { type: 'button', class: 'file', style: { cursor: 'pointer', padding: 0, color: 'inherit' }, onclick: () => { d.returnValue = s.id; d.close(s.id); } }, h('span', { class: 'view' }, h('img', { src: s.thumb, alt: '' })), h('span', { class: 'meta' }, s.name)))), btn('Cancel', () => d.close('')));
     d.onclose = () => { d.remove(); ok(d.returnValue); };
     document.body.append(d); d.showModal();
