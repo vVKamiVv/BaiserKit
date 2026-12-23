@@ -1,5 +1,5 @@
 // Bytes: text encodings that the browser can read but not write, searching files of any size, and lining up two files.
-import { bytesOf, fail, range, utf8 } from './lib.js';
+import { bytesOf, fail, range, toast, utf8 } from './lib.js';
 import { text as field } from './registry.js';
 
 /* ---------- encodings ---------- */
@@ -53,23 +53,29 @@ export function encode(text, enc) {
 export const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // Western signs in places where people write them: don’t, “word”, 1–2, £5, 18 °C, m², © 2025.
-const SIGNS = /(?<=\p{L})’(?=\p{L})|(?<=[\p{L}\d.,!?…%)])[’”»›](?![\p{L}\d])|(?<![\p{L}\d])(?:[“„](?=[\p{L}\d¿¡][^“„”]{0,400}[“”])|[‘‚](?=[\p{L}\d][^‘‚’]{0,400}[‘’])|[«‹](?=\s?[\p{L}\d])|[¿¡](?=\p{L}(?:\p{L}|\s))|[£€¥](?= ?\d))|(?<=^|\s)[½¼¾](?=\s)|(?<=\d ?)[–—×÷±](?= ?\d)|(?<=\p{L})[–—](?=\p{L})|(?<=\s|^)[–—•·](?=\s)|(?<=\d ?)[€£¥°ºª½¼¾](?![\d\p{Lu}]|\p{L}{2})|(?<=\d ?)°(?=[CFKNSWO]\b)|(?<=\p{L})[²³®™](?!\p{L})|(?<=^|[\s(])[©§±](?= ?[\d\p{L}])|(?<=[\p{L}\d])…|\u00a0/gmu;
+const SIGNS = /(?<=\p{L})’(?=(?:[stdm]|re|ve|ll)(?!\p{L}))|(?<=(?<!\p{L})\p{L}{1,2}|aujourd)’(?=\p{L}{2})|(?<=[\p{L}\d.,!?…%)])[’”»›](?=[ \t\r\n.,;:!?)\]"]|$)|(?<![\p{L}\d])(?:[“„](?=[\p{L}\d¿¡][^“„”]{0,400}[“”])|[‘‚](?=[\p{L}\d][^‘‚’]{0,400}[‘’])|[«‹](?=\s?[\p{L}\d])|[¿¡](?=\p{L}(?:\p{L}|\s))|[£€¥](?= ?\d))|(?<=^|\s)[½¼¾](?=\s)|(?<=\d ?)[–—×÷±](?= ?\d)|(?<=\p{L}{2})[–—](?=\p{L}{2})|(?<=(?<!\p{L})\p{L})–(?=\p{L}(?!\p{L}))|(?<=\s|^)[–—•·](?=\s)|(?<=\d ?)[€£¥°ºª½¼¾](?![\d\p{Lu}]|\p{L}{2})|(?<=\d ?)°(?=[CFKNSWO]\b)|(?<=\p{L})[²³®™](?!\p{L})|(?<=^|[\s(])[©§±](?= ?[\d\p{L}])|(?<=[\p{L}\d])…|(?<![\u0152-\u0192\u02c6-\u2122])\u00a0/gmu;
 let common = null;
 // How much the letters beyond ASCII look like real Japanese or Western writing: near 1 for good text, below 0 for garbled text.
 export function likely(s) {
   common ??= new Set([...table('shift_jis')].filter(([, c]) => c.length === 2 && c[0] * 256 + c[1] >= 0x889f && c[0] * 256 + c[1] <= 0x9872).map(([x]) => x));
   let n = 0, t = 0;
-  for (const c of s.replace(SIGNS, '、')) {
+  // Real words in half-width katakana have several of them side by side. A single one is more likely a Western sign, such as the ° in "(°C)".
+  for (const c of s.replace(SIGNS, '、').replace(/(?<![\uff61-\uff9f])[\uff61-\uff9f](?![\uff61-\uff9f])/g, '\ufffe')) {
     if (c < '\x80' && !/[\0-\x08\x0e-\x1a\x1c-\x1f\x7f]/.test(c)) continue;
     n++;
-    t += /[ぁ-ゖァ-ヺー゛゜ゝゞ・、。「」『』【】！？（）～…]/.test(c) ? 1 : common.has(c) ? 0.6 : /[\u4e00-\u9fff]/.test(c) ? -0.3 : /[\uff61-\uff9f]/.test(c) ? -0.5 : /[Ａ-Ｚａ-ｚ０-９\u2010-\u2026\u3000-\u303f\u25a0-\u266f]/.test(c) ? 0.5 : /[À-ÖØ-öø-ÿ]/.test(c) ? 0.1 : -1;
+    t += /[ぁ-ゖァ-ヺー゛゜ゝゞ・、。「」『』【】！？（）～…]/.test(c) ? 1 : common.has(c) ? 0.6 : /[\u4e00-\u9fff]/.test(c) ? -0.3 : /[\uff61-\uff9f]/.test(c) ? -0.5 : /[Ａ-Ｚａ-ｚ０-９\u2010-\u2026\u3000-\u303f\u25a0-\u266f]/.test(c) ? 0.5 : /[À-ÖØ-öø-ÿ]/.test(c) ? 0.1 : c === '\ufffe' ? -1.5 : -1;
   }
   return n ? t / n : 0;
 }
 const BOMS = [['utf-8', [0xef, 0xbb, 0xbf]], ['utf-16le', [0xff, 0xfe]], ['utf-16be', [0xfe, 0xff]]];
 export const bomOf = (enc) => Uint8Array.from(BOMS.find(([e]) => e === enc)?.[1] ?? []);
+const told = new WeakSet(); // files whose guess was mentioned
 // The text of a file in whatever encoding it has.
-export const textOf = async (f) => readText(await bytesOf(f))?.text ?? fail(`"${f.name}" is not a text file.`);
+export async function textOf(f) {
+  const r = readText(await bytesOf(f)) ?? fail(`"${f.name}" is not a text file.`);
+  if (!r.sure && !told.has(f)) { told.add(f); toast(`"${f.name}" was read as ${encodingName(r.enc)}, which is a guess. If letters look wrong, turn it into UTF-8 with Text Encoding first.`, 6000); }
+  return r.text;
+}
 // Gives { text, enc, bom, sure } or null for a file that is no text. `sure` is false where the encoding is a guess.
 export function readText(b, enc = 'auto') {
   const mark = BOMS.find(([e, m]) => (enc === 'auto' || enc === e) && m.every((x, i) => b[i] === x));

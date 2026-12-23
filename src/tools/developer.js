@@ -66,7 +66,7 @@ export async function jwtRead(v) {
   try { [head, body] = p.slice(0, 2).map((x) => JSON.parse(deutf8(unb64(x)))); } catch { fail('The header or payload is not valid Base64 JSON.'); }
   if (![head, body].every(isObject)) fail('The header and payload have to be JSON objects.');
   const when = (t) => new Date(t * 1000).toLocaleString(), dated = (t) => typeof t === 'number';
-  const facts = { Algorithm: head.alg ?? 'none' };
+  const facts = { Algorithm: head.alg || 'none' };
   if (dated(body.iat)) facts['Issued'] = when(body.iat);
   if (dated(body.nbf)) facts['Valid from'] = when(body.nbf);
   if (dated(body.exp)) facts['Expires'] = `${when(body.exp)} (${body.exp * 1000 < Date.now() ? 'expired' : 'still valid'})`;
@@ -193,20 +193,21 @@ export function xmlDoc(s) {
 }
 const xmlOpen = (n) => `<${n.nodeName}${[...n.attributes].map((a) => ` ${a.name}="${a.value.replace(/[&<"\t\n\r]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '"': '&quot;' })[c] ?? `&#${c.charCodeAt(0)};`)}"`).join('')}`;
 const xmlAsIs = (n) => (n.nodeType !== 1 ? new XMLSerializer().serializeToString(n) : n.firstChild ? `${xmlOpen(n)}>${[...n.childNodes].map(xmlAsIs).join('')}</${n.nodeName}>` : `${xmlOpen(n)}/>`);
+// pad is null for everything on one line.
 function xmlLines(n, pad, depth = 0) {
-  const p = pad.repeat(depth);
+  const p = pad?.repeat(depth) ?? '';
   if (n.nodeType !== 1) return [p + xmlAsIs(n)];
-  const all = [...n.childNodes], kids = all.filter((k) => k.nodeType !== 3 || k.data.trim());
-  // Spaces count in and between words, so an element with text of its own stays as it is.
-  if (kids.some((k) => k.nodeType === 3 || k.nodeType === 4) || n.getAttribute('xml:space') === 'preserve' || all.some((k) => k.nodeType === 3 && k.data && !k.data.includes('\n'))) return [p + xmlAsIs(n)];
+  // Spaces count in and between words, so an element with text of its own stays as it is. Spaces with a line break are only there for the looks.
+  const all = [...n.childNodes], space = (k) => k.nodeType === 3 && !k.data.trim(), loose = (k) => space(k) && !k.data.includes('\n'), kids = all.filter((k) => !space(k) || (pad === null && loose(k)));
+  if (all.some((k) => (k.nodeType === 3 && !space(k)) || k.nodeType === 4) || n.getAttribute('xml:space') === 'preserve' || (pad !== null && all.some(loose))) return [p + xmlAsIs(n)];
   return kids.length ? [`${p}${xmlOpen(n)}>`, ...kids.flatMap((k) => xmlLines(k, pad, depth + 1)), `${p}</${n.nodeName}>`] : [`${p}${xmlOpen(n)}/>`];
 }
-T('xml-formatter', 'XML Formatter', 'Indent XML, or squeeze it onto one line', XML, (s, v) => { const d = xmlDoc(s); const head = s.match(/^\s*(<\?xml[^>]*\?>)/)?.[1]; const body = [...d.childNodes].flatMap((n) => xmlLines(n, v.min ? '' : ' '.repeat(v.tab))); return codeView([head, ...body].filter(Boolean).join(v.min ? '' : '\n'), 'xml', 'file.xml'); }, { tab: numb('Indent', 2, { min: 0, max: 8 }), min: check('One line') });
+T('xml-formatter', 'XML Formatter', 'Indent XML, or squeeze it onto one line', XML, (s, v) => { const d = xmlDoc(s); const head = s.match(/^\s*(<\?xml[^>]*\?>)/)?.[1]; const body = [...d.childNodes].flatMap((n) => xmlLines(n, v.min ? null : ' '.repeat(v.tab))); return codeView([head, ...body].filter(Boolean).join(v.min ? '' : '\n'), 'xml', 'file.xml'); }, { tab: numb('Indent', 2, { min: 0, max: 8 }), min: check('One line') });
 T('xml-validator', 'XML Validator', 'Check XML and find the line with the mistake', XML, (s) => { const d = xmlDoc(s); return { Result: 'Valid XML', 'Root element': d.documentElement.nodeName, Elements: d.querySelectorAll('*').length, Attributes: [...d.querySelectorAll('*')].reduce((a, e) => a + e.attributes.length, 0) }; });
 const HTML = '<div class="card"><h1>Title</h1><p>Some <b>bold</b> text.</p><!-- note --><ul><li>One</li><li>Two</li></ul></div>';
 T('html-formatter', 'HTML Formatter', 'Indent HTML, with its CSS and JavaScript', HTML, async (s, v) => codeView(await formatWith(s, 'html', ['html', 'postcss', 'babel', 'estree'], { tabWidth: v.tab, printWidth: v.w }), 'xml', 'page.html'), { tab: numb('Indent', 2, { min: 1, max: 8 }), w: numb('Line width', 100, { min: 40, max: 400 }) });
 const saved = (a, b) => note(`${size(utf8(a).length)} → ${size(utf8(b).length)}, ${num((1 - utf8(b).length / (utf8(a).length || 1)) * 100, 1)}% smaller`);
-const HTML_PIECES = /(<(pre|textarea|script|style)(?=[\s/>])[\s\S]*?<\/\2\s*>)|(<!--[\s\S]*?-->)|(<[/!]?[a-z](?:"[^"]*"|'[^']*'|[^'">])*>)|(\s+)|[^<\s]+|</gi;
+const HTML_PIECES = /(<(pre|textarea|script|style)(?=[\s/>])[\s\S]*?(?:<\/\2\s*>|$))|(<!--[\s\S]*?(?:-->|$))|(<[/!]?[a-z](?:"[^"]*"|'[^']*'|[^'"<>])*>)|(\s+)|[^<\s]+|</gi;
 function minHtml(s, v) {
   let out = '', gap = false, after = false;
   for (const [x, raw, , comment, tag, space] of s.matchAll(HTML_PIECES)) {

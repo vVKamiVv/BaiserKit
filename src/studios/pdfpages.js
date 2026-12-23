@@ -7,7 +7,7 @@ import { history } from './layers.js';
 // opts.done(file): used by PDF Editor to get the result back instead of saving it. opts.password opens the first file.
 export function organizer(root, { files = [] }, opts = {}) {
   const sources = [], S = { class: 'btn small' }, err = h('div', { class: 'error', hidden: true, role: 'alert' }), grid = h('div', { class: 'sheets', role: 'list' }), info = h('small', { class: 'muted', role: 'status' }), body = h('div', { class: 'studio', hidden: true }), start = h('div', { class: 'panel' });
-  let list = [], next = 0, last = -1, busy = Promise.resolve();
+  let list = [], next = 0, last = -1, note = '', busy = Promise.resolve();
   const picked = () => list.filter((x) => x.on), problem = (e) => { err.textContent = e.message; err.hidden = false; };
   const hist = history(() => list.map((x) => ({ ...x })), (l) => { list = l.map((x) => ({ ...x })); draw(); });
   const commit = () => { hist.push(); draw(); };
@@ -82,11 +82,11 @@ export function organizer(root, { files = [] }, opts = {}) {
     }
     const order = [];
     for (const [k, x] of list.entries()) if (x.src === null) { const near = list.slice(0, k).findLast((y) => y.src !== null) ?? list.find((y) => y.src !== null), v = near ? P.visual(doc.getPage(index.get(`${near.src}/${near.i}`))) : { w: 595.28, h: 841.89 }; order.push(doc.getPageCount()); doc.addPage([v.w, v.h]); } else order.push(index.get(`${x.src}/${x.i}`));
-    P.arrange(doc, order);
+    note = P.painted(...libs.values()); P.arrange(doc, order);
     list.forEach((x, i) => { if (x.turn) { const p = doc.getPage(i); p.setRotation(P.degrees((P.turnOf(p) + x.turn + 360) % 360)); } });
     return P.finish(doc, `${base((sources[first] ?? sources[0]).f.name)}-pages.pdf`);
   }
-  const done = (label, then, said, cls) => { const el = btn(label, async () => { el.disabled = true; err.hidden = true; try { const f = await build(); then(f); info.textContent = `${said}${f.name}, ${size(f.size)}`; } catch (e) { problem(e); if (e.name !== 'UserError') console.error(e); } el.disabled = false; }, { class: cls }); return el; };
+  const done = (label, then, said, cls) => { const el = btn(label, async () => { el.disabled = true; err.hidden = true; try { const f = await build(); then(f); info.textContent = `${said}${f.name}, ${size(f.size)}.${note ? ` ${note}` : ''}`; } catch (e) { problem(e); if (e.name !== 'UserError') console.error(e); } el.disabled = false; }, { class: cls }); return el; };
   const input = h('input', { type: 'file', hidden: true, multiple: true, accept: `${PDF},${IMG}`, onchange: () => { add([...input.files]); input.value = ''; } });
   const turn = (d) => each((l) => l.forEach((x) => { x.turn = (x.turn + d + 360) % 360; }));
   start.append(dropZone({ label: 'Drop a PDF to organize', accept: PDF, multiple: true, onfiles: add }), h('small', { class: 'muted' }, 'More PDFs and pictures can be added afterwards.'));

@@ -13,10 +13,9 @@ const isDict = (o) => o instanceof PDFDict;
 export const ALLOWED = { printing: 'highResolution', modifying: true, copying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true };
 
 /* ---------- whole documents ---------- */
-// Drops every object that nothing points to any more, so removed pages and pictures are really gone from the file.
-export async function prune(doc) {
-  await doc.flush();
-  const { context } = doc, seen = new Set(), todo = [context.trailerInfo.Root, context.trailerInfo.Info, context.trailerInfo.Encrypt];
+// Everything that some things in a file lead to.
+function reach(context, todo) {
+  const seen = new Set();
   while (todo.length) {
     const o = todo.pop();
     if (!o || seen.has(o)) continue;
@@ -26,6 +25,12 @@ export async function prune(doc) {
     else if (isDict(o)) for (const [, v] of o.entries()) todo.push(v);
     else if (o instanceof PDFArray) for (let i = 0; i < o.size(); i++) todo.push(o.get(i));
   }
+  return seen;
+}
+// Drops every object that nothing points to any more, so removed pages and pictures are really gone from the file.
+export async function prune(doc) {
+  await doc.flush();
+  const { context } = doc, seen = reach(context, [context.trailerInfo.Root, context.trailerInfo.Info, context.trailerInfo.Encrypt]);
   for (const [ref] of context.enumerateIndirectObjects()) if (!seen.has(ref)) context.delete(ref);
 }
 export async function finish(doc, name) { await prune(doc); return savePdf(doc, name); }
@@ -45,65 +50,98 @@ export function twin(doc, page) {
 }
 const contentOf = (page) => { const c = page.node.Contents(); return (c instanceof PDFArray ? range(c.size(), (i) => c.lookup(i)) : [c]).filter((x) => x instanceof PDFStream); };
 const spaced = (streams) => streams.flatMap((x) => [plain(x), Uint8Array.of(10)]);
+const values = (d) => (isDict(d) ? d.keys().map((k) => d.lookup(k)) : []), streams = (l) => l.filter((x) => x instanceof PDFStream);
 // The list that each command takes its things from, by name. Color spaces hold nothing of a page, so they are left alone.
 const LISTS = { Do: 'XObject', gs: 'ExtGState', sh: 'Shading', Tf: 'Font', scn: 'Pattern', SCN: 'Pattern', BDC: 'Properties', DP: 'Properties' };
-// The names that a piece of content uses. Older files let a form use the lists of its page.
-function used(res, chunks, seen, names = new Set()) {
-  for (const { op, args } of tokens(chunks).list) {
-    const list = LISTS[op], k = list && args.at(op === 'Tf' ? -2 : -1); if (!k?.startsWith('/')) continue;
-    const name = N(k.slice(1)), id = list + name; if (names.has(id)) continue; names.add(id);
-    const thing = get(res, list)?.lookup?.(name), o = op === 'gs' ? get(get(thing, 'SMask'), 'G') : thing, glyphs = get(o, 'CharProcs');
-    const inside = isDict(glyphs) ? glyphs.keys().map((g) => glyphs.lookup(g)) : o instanceof PDFStream && nameOf(get(o, 'Subtype')) !== 'Image' ? [o] : [];
-    if (inside.length) if (get(o, 'Resources')) lean(o, inside, seen); else used(res, spaced(inside), seen, names);
-  }
-  return names;
-}
-// Cuts the lists of a page, form, pattern or drawn font down to what its content uses.
-function lean(o, content, seen) {
-  const res = get(o, 'Resources'); if (seen.has(o) || !isDict(res)) return; seen.add(o);
-  const names = used(res, spaced(content), seen), own = res.clone();
-  for (const list of new Set(Object.values(LISTS))) if (isDict(get(res, list))) { const l = get(res, list).clone(); for (const k of l.keys()) if (!names.has(list + k)) l.delete(k); own.set(N(list), l); }
-  (o instanceof PDFStream ? o.dict : o).set(N('Resources'), own);
-}
+// A name with the command that uses it. Looked for everywhere, also in texts and the data of small pictures: a wrong hit only
+// keeps too much, while a misread end of such a picture would lose what comes after it.
+const USES = /\/([^\0\t\n\f\r ()<>[\]{}/%]*)(?=[\0\t\n\f\r %])[\0\t\n\f\r ]*(?:%[^\r\n]{0,200}[\r\n][\0\t\n\f\r ]*)?(?:(Do|gs|sh|scn|SCN|BDC|DP)|[-+.\d]+[\0\t\n\f\r ]*(?:%[^\r\n]{0,200}[\r\n][\0\t\n\f\r ]*)?Tf)/g;
 // Many programs give every page the lists of the whole file. Pages that stay must not keep what only a lost page drew.
 function trim(stay) {
-  const seen = new Set();
+  const lost = new Map(), ids = new Map(), read = new Map();
+  const asks = (content) => {
+    const id = content.map((x) => ids.get(x) ?? ids.set(x, ids.size).get(x)).join();
+    if (!read.has(id)) read.set(id, new Map([...latin(spaced(content)).matchAll(USES)].map(([, k, op = 'Tf']) => { const name = N(k.replace(/#([\da-f]{2})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)))); return [LISTS[op] + name, [LISTS[op], name]]; })));
+    return read.get(id);
+  };
+  // Cuts the lists of a page, form, pattern or drawn font down to what its content uses, and gives the names that they
+  // don't have. Many programs look for those in the lists of the page around it.
+  const lean = (o, content, names = new Map()) => {
+    const res = get(o, 'Resources'), miss = new Map(); if (lost.has(o)) return lost.get(o);
+    for (const [k, x] of asks(content)) names.set(k, x);
+    if (!isDict(res)) return names;
+    lost.set(o, miss);
+    for (const [id, [list, name]] of names) {
+      const thing = get(res, list)?.lookup?.(name); if (!thing) { miss.set(id, [list, name]); continue; }
+      for (const x of list === 'ExtGState' ? [get(get(thing, 'SMask'), 'G'), get(thing, 'Font')?.lookup?.(0)] : [thing]) {
+        const inside = streams(x instanceof PDFStream ? (list === 'Shading' || nameOf(get(x, 'Subtype')) === 'Image' ? [] : [x]) : values(get(x, 'CharProcs')));
+        if (inside.length) for (const [k, y] of lean(x, inside)) names.set(k, y);
+      }
+    }
+    const own = res.clone();
+    for (const list of new Set(Object.values(LISTS))) { const all = get(res, list), cut = res.context.obj({}); if (!isDict(all)) continue; for (const [l, name] of names.values()) if (l === list && all.has(name)) cut.set(name, all.get(name)); own.set(N(list), cut); }
+    (o instanceof PDFStream ? o.dict : o).set(N('Resources'), own);
+    return miss;
+  };
   for (const [i, p] of stay.entries()) try {
-    lean(inherit(p.node), contentOf(p), seen);
-    for (const { dict } of notesOf(p)) { const ap = get(dict, 'AP'); for (const x of isDict(ap) ? ap.keys().map((k) => ap.lookup(k)) : []) for (const look of isDict(x) ? x.keys().map((k) => x.lookup(k)) : [x]) if (look instanceof PDFStream) lean(look, [look], seen); }
+    const more = new Map();
+    for (const { dict } of notesOf(p)) for (const look of streams([...values(get(dict, 'AP')).flatMap((x) => (isDict(x) ? values(x) : [x])), ...['I', 'RI', 'IX'].map((k) => get(get(dict, 'MK'), k))])) for (const [k, x] of lean(look, [look])) more.set(k, x);
+    lean(inherit(p.node), contentOf(p), more);
   } catch (e) { console.warn(e); fail(`Page ${p.doc.getPages().indexOf(p) + 1 || i + 1} is damaged, so the app can't tell what belongs to it and what belongs to the pages that go. Print the PDF to a new PDF first, and use that one.`); }
 }
+// All parts of a tree in a file, the upper ones first: [{ o, up }].
+function tree(root, key) {
+  const all = new Map(), todo = [{ o: root }];
+  while (todo.length) {
+    const { o, up } = todo.pop();
+    if (o instanceof PDFArray) for (let i = 0; i < o.size(); i++) todo.push({ o: o.lookup(i), up });
+    else if (isDict(o) && !all.has(o)) { const t = { o, up }; all.set(o, t); todo.push({ o: get(o, key), up: t }); }
+  }
+  return [...all.values()];
+}
+// The notes and fields of a page. A form field leads to the group it is in, and that to all other fields of the group.
+const owned = (p) => notesOf(p).flatMap(({ dict }) => { const l = [dict]; if (nameOf(get(dict, 'Subtype')) === 'Widget') for (let up = get(dict, 'Parent'); isDict(up) && !l.includes(up); up = get(up, 'Parent')) l.push(up); return l; });
 // Takes along what the rest of the file keeps about pages that go: their pictures, form fields and the words in tags.
 export function wipe(doc, gone) {
-  const all = doc.getPages(), lost = new Set(gone.flatMap((p) => notesOf(p).map((x) => x.dict))), refs = new Set(gone.map((p) => p.ref)), form = get(doc.catalog, 'AcroForm');
+  const all = doc.getPages(), refs = new Set(gone.map((p) => p.ref)), stay = all.filter((p) => !refs.has(p.ref)), kept = new Set(stay.flatMap(owned)), lost = new Set(gone.flatMap(owned).filter((x) => !kept.has(x))), form = get(doc.catalog, 'AcroForm');
   all.forEach((p) => inherit(p.node));
   for (const p of all) for (let up = get(p.node, 'Parent'); isDict(up); up = get(up, 'Parent')) up.delete(N('Resources'));
-  if (gone.length) trim(all.filter((p) => !refs.has(p.ref)));
   if (isDict(form)) form.delete(N('XFA'));
+  if (!gone.length) return;
+  trim(stay);
   if (isDict(form) && lost.size) for (const f of doc.getForm().getFields()) {
     const w = f.acroField.getWidgets();
     if (w.length && w.every((x) => lost.has(x.dict))) doc.getForm().removeField(f);
     else for (let i = w.length - 1; i >= 0; i--) if (lost.has(w[i].dict)) f.acroField.removeWidget(i);
   }
-  // A tag belongs to the page that it or a tag above it names. Words stay only where all of it is on pages that stay.
-  const tags = [], seen = new Set(), todo = [{ o: get(doc.catalog, 'StructTreeRoot') }];
-  while (todo.length) {
-    const { o, up, pg } = todo.pop();
-    if (o instanceof PDFArray) { for (let i = 0; i < o.size(); i++) todo.push({ o: o.lookup(i), up, pg }); continue; }
-    if (!isDict(o) || seen.has(o)) continue;
-    const t = { o, up, pg: o.get(N('Pg')) ?? pg }; t.goes = refs.has(t.pg); t.stays = !!t.pg && !t.goes;
-    seen.add(o); tags.push(t); todo.push({ o: get(o, 'K'), up: t, pg: t.pg });
-  }
-  for (const t of tags.reverse()) {
-    if (t.up) { t.up.stays ||= t.stays; t.up.goes ||= t.goes; }
-    if (!t.stays || t.goes) for (const k of ['ActualText', 'Alt', 'E', 'T']) t.o.delete(N(k));
+  // Tags, answers to notes and fields of the same group can still lead to them.
+  for (const x of kept) { const kids = get(x, 'Kids'); if (kids instanceof PDFArray) for (let i = kids.size() - 1; i >= 0; i--) if (lost.has(kids.lookup(i))) kids.remove(i); }
+  for (const x of lost) for (const k of x.keys()) x.delete(k);
+  // A tag belongs to the page that it or a tag above it names. Its words, summaries and pictures stay only where all of it is on pages that stay.
+  const tags = tree(get(doc.catalog, 'StructTreeRoot'), 'K'), plan = ['Type', 'S', 'P', 'K', 'Pg', 'MCID', 'ID', 'NS', 'Lang'];
+  for (const t of tags) { const note = get(t.o, 'Obj'), sure = kept.has(note) || lost.has(note); t.pg = t.o.get(N('Pg')) ?? t.up?.pg; t.goes = sure ? lost.has(note) : refs.has(t.pg); t.stays = !t.goes && (sure || !!t.pg); }
+  for (const t of tags.reverse()) if (t.up) {
+    t.up.stays ||= t.stays; t.up.goes ||= t.goes;
+    if (!t.stays || t.goes) for (const k of t.o.keys()) if (!plan.includes(nameOf(k))) t.o.delete(k);
   }
   for (const p of gone) for (const [k] of p.node.entries()) if (!['Type', 'Parent', 'MediaBox', 'CropBox', 'Rotate'].includes(nameOf(k))) p.node.delete(k);
+  // The ways that articles and print jobs take through the file, with their titles, and the names of layers that only a lost page had.
+  for (const k of ['Threads', 'DPartRoot']) doc.catalog.delete(N(k));
+  for (const p of stay) for (const k of ['B', 'DPart']) p.node.delete(N(k));
+  const layers = get(get(doc.catalog, 'OCProperties'), 'OCGs'), seen = layers && reach(doc.context, stay.map((p) => p.node));
+  if (layers instanceof PDFArray) for (let i = 0; i < layers.size(); i++) { const x = layers.lookup(i); if (!isDict(x) || seen.has(x)) continue; for (const k of x.keys()) if (nameOf(k) !== 'Type') x.delete(k); x.set(N('Name'), PDFString.of('Layer')); }
+}
+// The page that a place in the file leads to. Some programs write its number there, which is another page once pages go.
+function aim(doc, d) {
+  if (!(d instanceof PDFArray)) return null;
+  const n = d.get(0), p = n instanceof PDFNumber && doc.getPages()[n.asNumber()];
+  if (p) d.set(0, p.ref);
+  return d.get(0);
 }
 // Where the names for places in the file lead: name -> page. Names for pages that go are taken out.
 function places(doc, gone) {
   const all = new Map(), old = get(doc.catalog, 'Dests'), seen = new Set(), root = get(get(doc.catalog, 'Names'), 'Dests'), todo = [root], keep = [];
-  const add = (k, v) => { const d = isDict(v) ? get(v, 'D') : v, ref = d instanceof PDFArray ? d.get(0) : null; all.set(nameOf(k), ref); return !gone.has(ref); };
+  const add = (k, v) => { const ref = aim(doc, isDict(v) ? get(v, 'D') : v); all.set(nameOf(k), ref); return !gone.has(ref); };
   if (isDict(old)) for (const [k] of old.entries()) if (!add(k, old.lookup(k))) old.delete(k);
   while (todo.length) {
     const o = todo.pop(), l = get(o, 'Names'), kids = get(o, 'Kids'); if (!isDict(o) || seen.has(o)) continue;
@@ -118,7 +156,7 @@ function places(doc, gone) {
 // Bookmarks to pages that go would keep their headings in the file. Other bookmarks below them move up.
 function unmark(doc, gone) {
   const names = places(doc, gone), root = get(doc.catalog, 'Outlines'), seen = new Set(), count = (o) => get(o, 'Count')?.asNumber?.() ?? 0;
-  const pageOf = (o) => { const a = get(o, 'A'), d = get(o, 'Dest') ?? (nameOf(get(a, 'S')) === 'GoTo' ? get(a, 'D') : null); return d instanceof PDFArray ? d.get(0) : d ? names.get(nameOf(d)) : null; };
+  const pageOf = (o) => { const a = get(o, 'A'), d = get(o, 'Dest') ?? (nameOf(get(a, 'S')) === 'GoTo' ? get(a, 'D') : null); return d instanceof PDFArray ? aim(doc, d) : d ? names.get(nameOf(d)) : null; };
   const link = (o, ref, kids) => {
     const n = kids.reduce((s, [, k]) => s + 1 + Math.max(0, count(k)), 0), set = (d, k, v) => { if (v) d.set(N(k), v); else d.delete(N(k)); };
     set(o, 'First', kids[0]?.[0]); set(o, 'Last', kids.at(-1)?.[0]); set(o, 'Count', n && PDFNumber.of(count(o) < 0 ? -n : n));
@@ -148,6 +186,8 @@ export async function repaint(doc, page, c) {
 export async function scrub(doc) {
   const need = ['Type', 'Pages', 'Version', 'Extensions', 'PageLabels', 'PageLayout', 'ViewerPreferences', 'Lang', 'OutputIntents', 'OCProperties'];
   for (const [k] of doc.catalog.entries()) if (!need.includes(nameOf(k))) doc.catalog.delete(k);
+  const layers = get(doc.catalog, 'OCProperties'), sets = get(layers, 'Configs');
+  for (const x of [get(layers, 'D'), ...(sets instanceof PDFArray ? range(sets.size(), (i) => sets.lookup(i)) : [])]) if (isDict(x)) for (const k of ['Name', 'Creator', 'Order']) x.delete(N(k)); // headings in the list of layers
   for (const page of doc.getPages()) {
     for (const k of ['AA', 'AF', 'B']) page.node.delete(N(k));
     const own = notesOf(page), keep = own.filter((x) => !['FileAttachment', 'RichMedia', 'Screen', 'Movie', 'Sound', '3D'].includes(nameOf(get(x.dict, 'Subtype'))));
@@ -171,17 +211,28 @@ export function arrange(doc, order) {
   all.forEach((p) => doc.context.assign(p.ref, p.node));
   out.forEach((p, i) => doc.insertPage(i, p));
 }
+// What the copier has met. Things of the source file that a copied page must not bring along count as met, and as nothing.
+class Fence extends Map {
+  constructor(never, own) { super(); Object.assign(this, { never, own }); }
+  has(k) { return super.has(k) || (this.never.has(k) && !this.own.has(k)); }
+  get(k) { return super.has(k) ? super.get(k) : this.has(k) ? PDFNull : undefined; }
+}
+const READY = new WeakMap(); // source file -> its pages, notes, fields and tags, and how many fields were painted
+// Said when form fields of the source files had to be painted.
+export const painted = (...srcs) => srcs.some((x) => READY.get(x)?.n) && 'Form fields are now part of the pages. They stay visible but can no longer be changed.';
 // Copies pages from another file. Links between the copied pages keep working, links to other pages go nowhere
 // (without this the library would copy those other pages into the file, unseen). Form fields are painted onto the pages,
 // because each one leads to all others and what is written in them.
 export async function bring(doc, src, list) {
-  await flatten(src, { notes: false }); await src.flush();
-  const pages = src.getPages(), seen = new Set(), want = new Set(list), other = pages.filter((_, i) => !want.has(i));
-  if (other.length) trim([...want].map((i) => pages[i]));
-  const never = [...pages.map((p) => p.ref), ...other.flatMap((p) => notesOf(p).map((x) => x.ref)).filter((x) => x instanceof PDFRef)];
-  for (const i of want) pages[i].node.delete(N('B')); // the way that an article takes through the file
-  let copier;
-  const start = () => { copier = PDFObjectCopier.for(src.context, doc.context); never.forEach((ref) => copier.traversedObjects.set(ref, PDFNull)); list.forEach((i) => copier.traversedObjects.set(pages[i].ref, doc.context.nextRef())); };
+  const pages = src.getPages(), seen = new Set(), want = new Set(list);
+  if (!READY.has(src)) {
+    const never = new Set([...pages.map((p) => p.ref), ...pages.flatMap(owned), ...[...tree(get(get(src.catalog, 'AcroForm'), 'Fields'), 'Kids'), ...tree(get(src.catalog, 'StructTreeRoot'), 'K')].map((t) => t.o)]);
+    READY.set(src, { never, n: await flatten(src, { notes: false }) }); await src.flush();
+  }
+  if (want.size < pages.length) trim([...want].map((i) => pages[i]));
+  for (const i of want) for (const k of ['B', 'DPart']) pages[i].node.delete(N(k)); // the way that an article or a print job takes through the file
+  const own = new Set([...want].flatMap((i) => owned(pages[i]))); let copier;
+  const start = () => { copier = PDFObjectCopier.for(src.context, doc.context); copier.traversedObjects = new Fence(READY.get(src).never, own); list.forEach((i) => copier.traversedObjects.set(pages[i].ref, doc.context.nextRef())); };
   start();
   return list.map((i) => {
     if (seen.has(i)) { start(); seen.clear(); }
@@ -265,12 +316,17 @@ export const notesOf = (page) => { const a = page.node.Annots(); return a ? rang
 export async function flatten(doc, { forms = true, notes = true } = {}) {
   const has = doc.catalog.has(N('AcroForm'));
   let n = 0;
-  if (!has && !notes) return 0;
-  const odd = new Map(); // fields without a look of their own, whose letters the built-in font lacks
+  const odd = new Map(); // fields without a look of their own, whose letters the built-in font lacks or that are too small for their text
   if (forms && has) {
     const form = doc.getForm(), font = form.getDefaultFont();
-    for (const f of form.getFields()) if (f.getText) { let t; try { t = f.getText(); } catch { continue; } if (t && !canWrite(font, t)) for (const w of f.acroField.getWidgets()) if (!w.dict.has(N('AP'))) odd.set(w.dict, t); }
-    form.updateFieldAppearances();
+    for (const f of form.getFields()) {
+      const bare = f.acroField.getWidgets().filter((w) => !get(get(w.dict, 'AP'), 'N')), own = () => { if (t) for (const w of bare) odd.set(w.dict, t); };
+      let t = '';
+      try {
+        t = f.getText ? f.getText() ?? '' : f.setOptions ? f.getSelected().join(', ') : ''; if (!canWrite(font, t)) own();
+        if (f.needsAppearancesUpdate()) f.defaultUpdateAppearances(font);
+      } catch (e) { console.warn(e); own(); }
+    }
   }
   await doc.flush();
   for (const page of doc.getPages()) {
@@ -308,7 +364,15 @@ export function spaceOf(cs) {
   if (kind === 'Separation') return { name: `Spot colour (${nameOf(cs.lookup(1))})` };
   return { name: { CalRGB: 'Calibrated RGB', CalGray: 'Calibrated grey', DeviceN: 'Spot colours' }[kind] ?? kind, n: { CalRGB: 3, CalGray: 1 }[kind] };
 }
-export const plain = (o) => (o instanceof PDFRawStream ? decodePDFRawStream(o).decode() : o.getUnencodedContents());
+export function plain(o) {
+  if (!(o instanceof PDFRawStream)) return o.getUnencodedContents();
+  if (!o.contents.length) return o.contents;
+  const d = decodePDFRawStream(o).decode(), l = get(o, 'DecodeParms'), parms = l instanceof PDFArray ? range(l.size(), (i) => l.lookup(i)) : [l], of = (p, k) => get(p, k)?.asNumber?.() ?? 1, at = parms.findIndex((p) => of(p, 'Predictor') > 1), p = parms[at];
+  if (at < 0) return d;
+  if (at < filtersOf(o).length - 1 || of(p, 'Predictor') < 10 || (get(p, 'BitsPerComponent') && of(p, 'BitsPerComponent') !== 8)) fail('This PDF packs its pages in a way that the app can\'t read.');
+  const row = of(p, 'Columns') * of(p, 'Colors') + 1, whole = new Uint8Array(Math.ceil(d.length / row) * row); whole.set(d); // the last row may be cut short
+  return unpredict(whole, of(p, 'Columns'), of(p, 'Colors'));
+}
 const filtersOf = (o) => { const f = get(o, 'Filter'); return f instanceof PDFArray ? range(f.size(), (i) => nameOf(f.lookup(i))) : f ? [nameOf(f)] : []; };
 // PNG-style row prediction, which the library leaves in place.
 export function unpredict(data, cols, comps) {
@@ -383,11 +447,10 @@ export async function forget(doc) {
 }
 
 /* ---------- see-through and marked watermarks ---------- */
+function latin(chunks) { let s = ''; for (const b of chunks) for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return s; }
 // Splits a content stream into { op, args, from, to } without understanding more of it than needed.
 export function tokens(chunks) {
-  let s = '';
-  for (const b of chunks) for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
-  const list = [], re = /[\s\0]+|%[^\r\n]*|\(|<<|>>|<[\da-fA-F\s]*>|\/[^\s\0()<>[\]{}/%]*|[[\]{}]|[^\s\0()<>[\]{}/%]+/y;
+  const s = latin(chunks), list = [], re = /[\s\0]+|%[^\r\n]*|\(|<<|>>|<[\da-fA-F\s]*>|\/[^\s\0()<>[\]{}/%]*|[[\]{}]|[^\s\0()<>[\]{}/%]+/y;
   let from = 0, args = [];
   while (re.lastIndex < s.length) {
     const at = re.lastIndex, m = re.exec(s);

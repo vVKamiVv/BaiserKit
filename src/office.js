@@ -73,8 +73,8 @@ const OUTSIDE = 'This workbook has a cell outside of its sheet, so it is probabl
 const colOf = (ref) => { const x = [...(ref.match(/^[A-Z]{1,3}/)?.[0] ?? fail(OUTSIDE))].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1; return x < 2 ** 14 ? x : fail(OUTSIDE); };
 export async function workbook(f) {
   const o = await open(f, 'xl/workbook.xml'), book = o.xml('xl/workbook.xml'), rel = o.rels('xl/workbook.xml'), old = /^(1|true)$/.test(at(first(book, 'workbookPr'), 'date1904') ?? '');
-  const runs = (el) => all(el, 't').filter((t) => t.parentElement.localName !== 'rPh').map((t) => t.textContent).join('');
-  const shared = all(o.xml(Object.values(rel).find((r) => r.type === 'sharedStrings')?.path ?? 'xl/sharedStrings.xml'), 'si').map((x) => runs(x).slice(0, 32767)); // the most that Excel allows
+  const runs = (el) => all(el, 't').filter((t) => t.parentElement.localName !== 'rPh').map((t) => t.textContent).join('').replace(/_x([\da-f]{4})_/gi, (_, x) => String.fromCharCode(parseInt(x, 16))); // how Excel writes letters that XML can't hold
+  const shared = all(o.xml(Object.values(rel).find((r) => r.type === 'sharedStrings')?.path ?? 'xl/sharedStrings.xml'), 'si').map(runs);
   const st = o.xml('xl/styles.xml'), codes = Object.fromEntries(all(st, 'numFmt').map((n) => [at(n, 'numFmtId'), at(n, 'formatCode')])), rgb = (c) => { const v = at(c, 'rgb') ?? ''; return /^[\da-f]{6,8}$/i.test(v) ? `#${v.slice(-6)}` : ''; }, on = (el) => !!el && !/^(?:0|false)$/.test(at(el, 'val') ?? '');
   const fonts = kids(first(st, 'fonts'), 'font').map((x) => ({ bold: on(kid(x, 'b')), italic: on(kid(x, 'i')), color: rgb(kid(x, 'color')) })), fills = kids(first(st, 'fills'), 'fill').map((x) => rgb(first(x, 'fgColor')));
   const looks = kids(first(st, 'cellXfs'), 'xf').map((x) => ({ code: codes[at(x, 'numFmtId')] ?? BUILT_IN[at(x, 'numFmtId')] ?? 'General', ...fonts[at(x, 'fontId')], fill: fills[at(x, 'fillId')], align: at(kid(x, 'alignment'), 'horizontal') }));
@@ -88,13 +88,13 @@ export async function workbook(f) {
         const x = at(c, 'r') ? colOf(at(c, 'r')) : ci, t = at(c, 't') ?? 'n', raw = kid(c, 'v')?.textContent, look = looks[at(c, 's') ?? 0] ?? {};
         const text = t === 's' ? shared[raw] ?? '' : t === 'inlineStr' ? runs(c) : raw === undefined ? '' : t === 'b' ? (raw === '1' ? 'TRUE' : 'FALSE') : t === 'n' ? format(+raw, look.code, old) : raw;
         if (text === '' && !look.fill) return;
-        if ((total += text.length) > 2 ** 26) fail('The cells of this workbook hold more text than the app can show at once.');
+        if ((total += text.length + 16) > 2 ** 26) fail('This workbook has more cells or more text than the app can show at once.');
         cells.set(`${y},${x}`, { text, right: t === 'n', look }); rows = Math.max(rows, y + 1); cols = Math.max(cols, x + 1);
       });
     });
     const merges = all(doc, 'mergeCell').map((m) => (at(m, 'ref') ?? '').split(':')).filter((m) => m.length === 2 && m.every((x) => /^[A-Z]+\d+$/.test(x))).map(([a, b]) => { const y = +a.match(/\d+/)[0] - 1, x = colOf(a); return { x, y, w: colOf(b) - x + 1, h: +b.match(/\d+/)[0] - y }; });
-    const widths = {};
-    all(doc, 'col').slice(0, 2 ** 14).forEach((c) => { for (let i = Math.max(1, +at(c, 'min') || 1); i <= Math.min(+at(c, 'max'), cols); i++) widths[i - 1] = /^(1|true)$/.test(at(c, 'hidden') ?? '') ? 0 : +at(c, 'width'); });
+    const widths = {}; let room = cols; // columns that are listed twice only cost time
+    all(doc, 'col').slice(0, 2 ** 14).forEach((c) => { for (let i = Math.max(1, +at(c, 'min') || 1); i <= Math.min(+at(c, 'max'), cols) && room-- > 0; i++) widths[i - 1] = /^(1|true)$/.test(at(c, 'hidden') ?? '') ? 0 : +at(c, 'width'); });
     return { name: at(s, 'name'), rows, cols, cells, merges, widths };
   });
 }

@@ -160,7 +160,8 @@
   async function open(id, limit = 60_000) {
     const wide = () => [document.scrollingElement, main].some((e) => e.scrollWidth > e.clientWidth + 1) ? 'the page scrolls sideways' : '';
     const t = tools.get(id), main = document.getElementById('main'), shown = () => [...main.querySelectorAll('.error:not(.found)')].filter((e) => e.checkVisibility()).map((e) => e.innerText).join(' | ') || wide();
-    const toast = document.getElementById('toast'), popped = () => (toast.classList.contains('on') ? toast.textContent : ''); toast.classList.remove('on');
+    const toast = document.getElementById('toast'), said = new Set(), eye = new MutationObserver(() => { if (toast.classList.contains('on')) said.add(toast.textContent); }), popped = () => { eye.disconnect(); return [...said].join(' | '); }; // a message is gone after a moment
+    toast.classList.remove('on'); eye.observe(toast, { attributes: true, childList: true });
     location.hash = `#/${id}`;
     await wait(80);
     if (t.mount) {

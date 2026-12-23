@@ -15,10 +15,11 @@ export function filterRows(t, i, op, q) {
   const T = { has: (x) => x.toLowerCase().includes(s), not: (x) => !x.toLowerCase().includes(s), '=': (x) => x.trim().toLowerCase() === s.trim() || (!Number.isNaN(n) && toNum(x) === n), '!=': (x) => !T['='](x), '>': (x) => (Number.isNaN(n) ? order.compare(x, q) > 0 : toNum(x) > n), '<': (x) => (Number.isNaN(n) ? order.compare(x, q) < 0 : toNum(x) < n), empty: (x) => !x.trim(), full: (x) => !!x.trim() };
   return t.rows.filter((r) => T[op](r[i]));
 }
-// 2025-4-15, 15.4.2025, 4/15/2025 and dates in words. Whatever is no real day, such as 31 February, stays as it is.
+// 2025-4-15, 15.4.2025, 4/15/2025 and dates in words, with a month and a year. Whatever is no real day, such as 31 February, stays as it is.
+const MONTH = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i, YEAR = /(?<!\d)\d{4}(?!\d)|^\d{1,2}[-\s][a-z]+[-\s]\d{2}$/i;
 export function isoDate(x) {
   const s = x.trim(), a = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/), b = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)/), c = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/);
-  const [y, m, day] = (a ? [a[1], a[2], a[3]] : b ? [b[3], b[2], b[1]] : c ? [c[3], c[1], c[2]] : []).map(Number), d = y ? new Date(Date.UTC(y, m - 1, day)) : new Date(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s) ? `${s} UTC` : NaN);
+  const [y, m, day] = (a ? [a[1], a[2], a[3]] : b ? [b[3], b[2], b[1]] : c ? [c[3], c[1], c[2]] : []).map(Number), d = y ? new Date(Date.UTC(y, m - 1, day)) : new Date(MONTH.test(s) && YEAR.test(s) ? `${s} UTC` : NaN);
   if (Number.isNaN(+d) || (y ? d.getUTCMonth() !== m - 1 : !s.match(/\d+/g)?.some((n) => +n === d.getUTCDate()))) return x;
   return d.toISOString().slice(0, 10);
 }

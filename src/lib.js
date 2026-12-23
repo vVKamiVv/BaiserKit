@@ -90,13 +90,13 @@ export async function copy(text) {
   toast('Copied');
 }
 let toastTimer;
-export function toast(msg) {
+export function toast(msg, ms = 1600) {
   const t = document.getElementById('toast');
   if (!t) return;
   t.textContent = msg;
   t.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 1600);
+  toastTimer = setTimeout(() => t.classList.remove('on'), ms);
 }
 const scripts = new Map();
 export const umd = (src, global) => {
@@ -428,7 +428,7 @@ export async function htmlToPdf(body, name, { css = '', paper = 'A4', landscape 
 // shown: for the app's own window. There the page of somebody else must not restyle the app, cover it or ask for input.
 export async function clean(html, shown) {
   const purify = (await import('dompurify')).default; if (!shown) return purify.sanitize(html);
-  const box = h('div', {}, purify.sanitize(html, { RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'dialog'], FORBID_ATTR: ['style', 'class', 'id', 'name', 'popover', 'popovertarget', 'popovertargetaction'] }));
+  const box = h('div', {}, purify.sanitize(html, { RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'dialog'], FORBID_ATTR: ['style', 'class', 'id', 'for', 'name', 'popover', 'popovertarget', 'popovertargetaction'] }));
   for (const i of box.querySelectorAll('input')) if (i.type === 'checkbox') i.disabled = true; else i.remove(); // only the boxes of a task list
   return box.innerHTML;
 }
