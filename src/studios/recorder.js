@@ -1,5 +1,5 @@
 // Screen, webcam and voice recorders, and the webcam photo page.
-import { btn, clock, encode, file, h, range, save, size, toast, wav, decodeAudio, canvas, UserError } from '../lib.js';
+import { btn, clock, encode, file, h, range, save, size, toast, useBtn, wav, decodeAudio, canvas, UserError } from '../lib.js';
 
 const stamp = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 19).replace(/[T:]/g, '-'); };
 const why = (e) => (e.name === 'NotAllowedError' ? 'Windows did not allow it. Look in Settings > Privacy & security > Camera or Microphone.' : e.name === 'NotFoundError' ? 'No camera or microphone was found.' : e.name === 'NotReadableError' ? 'Another program is using the camera or microphone.' : e.message);
@@ -53,7 +53,7 @@ function recorder({ kind, setup, finish }) {
       try {
         const f = await finish(blob, `${kind}-${stamp()}`), url = URL.createObjectURL(f);
         urls.push(url);
-        done.prepend(h('div', { class: 'file' }, h('div', { class: 'view' }, h(f.type.startsWith('audio') ? 'audio' : 'video', { src: url, controls: true })), h('div', { class: 'meta' }, h('div', {}, f.name, h('small', {}, `${clock(Math.round(len))} · ${size(f.size)}`)), btn('Save', () => save(f), { class: 'btn main small' }))));
+        done.prepend(h('div', { class: 'file' }, h('div', { class: 'view' }, h(f.type.startsWith('audio') ? 'audio' : 'video', { src: url, controls: true })), h('div', { class: 'meta' }, h('div', {}, f.name, h('small', {}, `${clock(Math.round(len))} · ${size(f.size)}`)), useBtn(() => [f]), btn('Save', () => save(f), { class: 'btn main small' }))));
       } catch (e) { fail(e); }
     }
     let opts;
@@ -132,7 +132,7 @@ export function webcamPhoto(root) {
     g.drawImage(video, 0, 0);
     const f = await encode(c, 'png', 100, `photo-${stamp()}`), url = URL.createObjectURL(f);
     urls.push(url);
-    done.prepend(h('div', { class: 'file' }, h('div', { class: 'view' }, h('img', { src: url, alt: f.name })), h('div', { class: 'meta' }, h('div', {}, `${c.width} × ${c.height}`, h('small', {}, size(f.size))), btn('Save', () => save(f), { class: 'btn main small' }))));
+    done.prepend(h('div', { class: 'file' }, h('div', { class: 'view' }, h('img', { src: url, alt: f.name })), h('div', { class: 'meta' }, h('div', {}, `${c.width} × ${c.height}`, h('small', {}, size(f.size))), useBtn(() => [f]), btn('Save', () => save(f), { class: 'btn main small' }))));
   }
   root.append(h('div', { class: 'studio' }, err, h('div', { class: 'canvas-wrap' }, video, count), h('div', { class: 'bar' }, btn('Turn the camera on', start), btn('Take a photo', shoot, { class: 'btn main' }), wait, cam, h('label', { class: 'check' }, mirror, 'Mirror')), h('small', { class: 'muted' }, 'Photos stay in this window until you save them.'), done));
   return () => { gone = true; stream?.getTracks().forEach((t) => t.stop()); urls.forEach((u) => URL.revokeObjectURL(u)); };

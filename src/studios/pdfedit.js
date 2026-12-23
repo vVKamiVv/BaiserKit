@@ -1,6 +1,6 @@
 // PDF Editor: things placed on pages with the shared board, real text and lines in the saved file.
 // Pages with a black-out are saved as pictures, so what was below is gone and not just covered.
-import { base, btn, canvas, clamp, editPdf, file as makeFile, h, loadImage, newPdf, openPdf, renderPage, rgb, save, savePdf, size, toHex } from '../lib.js';
+import { base, btn, canvas, clamp, editPdf, file as makeFile, h, handOn, loadImage, newPdf, openPdf, renderPage, rgb, save, savePdf, size, toHex } from '../lib.js';
 import { IMG } from '../registry.js';
 import { paintText, rounded, whiteToAlpha } from '../fx.js';
 import { trimClear } from '../tools/images.js';
@@ -195,7 +195,7 @@ export const pdfEditor = (mode) => (root, { files = [] } = {}) => {
     if (password) doc.encrypt({ algorithm: 'AES-256', userPassword: password, ownerPassword: password });
     return savePdf(doc, `${base(src.name)}-${{ sign: 'signed', redact: 'redacted' }[mode] ?? 'edited'}.pdf`);
   }
-  const out = btn('Save', async () => { out.disabled = true; err.hidden = true; try { const f = await build(); save(f); info.textContent = `Saved ${f.name}, ${size(f.size)}${password ? ', with the same password' : ''}`; } catch (e) { problem(e); } out.disabled = false; }, { class: 'btn main' });
+  const done = (label, then, said, cls) => { const el = btn(label, async () => { el.disabled = true; err.hidden = true; try { const f = await build(); then(f); info.textContent = `${said}${f.name}, ${size(f.size)}${password ? ', with the same password' : ''}`; } catch (e) { problem(e); } el.disabled = false; }, { class: cls }); return el; };
   async function organise() {
     try {
       const f = marks.some((l) => l.length) || filled ? await build() : src, host = h('div', { class: 'studio' });
@@ -215,7 +215,7 @@ export const pdfEditor = (mode) => (root, { files = [] } = {}) => {
   }
   const bar = b.bar(KITS[mode]);
   work.append(err, h('div', { class: 'bar' }, bar, mode === 'highlight' ? [] : [mode !== 'redact' && btn('Signature', () => flip('sign'), S), mode !== 'sign' && btn('Find words', () => flip('find'), S)].filter(Boolean), h('span', { class: 'sep' }), btn('Undo', () => hist.undo(), S), btn('Redo', () => hist.redo(), S), h('span', { class: 'sep' }), b.zoomBar(), h('span', { class: 'sep' }), btn('↑', () => go(i - 1), { ...S, 'aria-label': 'Page before' }), at, of, btn('↓', () => go(i + 1), { ...S, 'aria-label': 'Next page' }), ['text', 'all'].includes(mode) ? [h('span', { class: 'sep' }), btn('Organize pages', organise, S)] : []),
-    h('div', { class: 'split' }, b.el, h('div', { class: 'side' }, pane, b.side, form, h('hr', { style: { width: '100%', border: 0, borderTop: '1px solid var(--soft)' } }), fields && flat, tidy, h('div', { class: 'copyrow' }, out), info)));
+    h('div', { class: 'split' }, b.el, h('div', { class: 'side' }, pane, b.side, form, h('hr', { style: { width: '100%', border: 0, borderTop: '1px solid var(--soft)' } }), fields && flat, tidy, h('div', { class: 'copyrow' }, done('Save', save, 'Saved ', 'btn main'), done('Use in…', handOn, '', 'btn')), info)));
   // Turning "Edit text" on needs the lines of the page first.
   const setTool = b.setTool; b.setTool = (t) => { info.textContent = ''; setTool(t); if (t === 'edit') { info.textContent = 'Click on a line. The old words are covered, not deleted. Use Black out for private text.'; learn().catch(problem); } };
   if (mode !== 'text' && mode !== 'all' && mode !== 'sign') b.setTool(mode);

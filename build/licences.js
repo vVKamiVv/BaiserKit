@@ -1,6 +1,6 @@
-// npm run build: writes the licences of everything that ships inside the app next to BaiserKit.exe.
+// npm run build: writes the licences of everything that ships inside the app next to BaiserKit.exe, and puts kit.cmd there.
 // Electron and Chromium bring their own files (LICENSE and LICENSES.chromium.html).
-const { existsSync, readdirSync, readFileSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..'), out = path.join(root, 'dist', 'BaiserKit-win32-x64', 'THIRD-PARTY-LICENCES.txt');
@@ -19,4 +19,5 @@ for (const [where, p] of Object.entries(packages)) {
 }
 parts.push(`Noto Serif JP (cut down to the characters this app shows)\nOFL-1.1\n\n${readFileSync(path.join(root, 'src', 'fonts', 'NotoSerifJP-LICENSE.txt'), 'utf8').trim()}`);
 writeFileSync(out, parts.join(`\n\n${'='.repeat(100)}\n\n`).replace(/\r?\n/g, '\r\n'));
+copyFileSync(path.join(__dirname, 'kit.cmd'), path.join(path.dirname(out), 'kit.cmd'));
 console.log(`${parts.length - 1} licences written to ${out}`);

@@ -1,6 +1,6 @@
 // File and ZIP tools. Imported by app.js.
 import { area, check, code, group, many, note, numb, one, parts, pick, rows, text } from '../registry.js';
-import { base, btn, bytesOf, deutf8, ext, fail, file, h, hex, loadImage, num, openPdf, save, size, sum, tick, videoEl, clock, zip } from '../lib.js';
+import { bad, base, btn, bytesOf, deutf8, ext, fail, file, h, hex, loadImage, num, openPdf, save, size, sum, tick, videoEl, clock, zip } from '../lib.js';
 import { allHashes, crc32, md5, sha } from '../hash.js';
 import { chart, diffView } from '../views.js';
 import { table } from '../form.js';
@@ -15,7 +15,7 @@ const at = (o, ...b) => (d) => b.every((x, i) => (typeof x === 'string' ? [...x]
 const s = (o, t) => (d) => [...t].every((c, i) => d[o + i] === c.charCodeAt(0));
 const and = (...f) => (d) => f.every((x) => x(d));
 const KNOWN = [
-  ['png', 'PNG picture', at(0, 0x89, 0x50, 0x4e, 0x47)], ['jpg', 'JPEG picture', at(0, 0xff, 0xd8, 0xff)], ['gif', 'GIF picture', s(0, 'GIF8')], ['webp', 'WebP picture', and(s(0, 'RIFF'), s(8, 'WEBP'))], ['bmp', 'BMP picture', s(0, 'BM')], ['ico', 'Windows icon', at(0, 0, 0, 1, 0)], ['tif', 'TIFF picture', (d) => s(0, 'II*\0')(d) || s(0, 'MM\0*')(d)], ['psd', 'Photoshop file', s(0, '8BPS')],
+  ['png', 'PNG picture', at(0, 0x89, 0x50, 0x4e, 0x47)], ['jpg', 'JPEG picture', at(0, 0xff, 0xd8, 0xff)], ['gif', 'GIF picture', s(0, 'GIF8')], ['webp', 'WebP picture', and(s(0, 'RIFF'), s(8, 'WEBP'))], ['bmp', 'BMP picture', s(0, 'BM')], ['ppm', 'PPM picture', and(s(0, 'P6'), (d) => d[2] < 33)], ['ico', 'Windows icon', at(0, 0, 0, 1, 0)], ['tif', 'TIFF picture', (d) => s(0, 'II*\0')(d) || s(0, 'MM\0*')(d)], ['psd', 'Photoshop file', s(0, '8BPS')],
   ['avif', 'AVIF picture', and(s(4, 'ftyp'), (d) => s(8, 'avif')(d) || s(8, 'avis')(d))], ['heic', 'HEIC picture', and(s(4, 'ftyp'), (d) => /^(heic|heix|hevc|mif1|msf1)/.test(deutf8(d.subarray(8, 12))))], ['m4a', 'M4A sound', and(s(4, 'ftyp'), s(8, 'M4A'))], ['mov', 'QuickTime video', and(s(4, 'ftyp'), s(8, 'qt  '))], ['mp4', 'MP4 video', s(4, 'ftyp')],
   ['pdf', 'PDF document', s(0, '%PDF')], ['wav', 'WAV sound', and(s(0, 'RIFF'), s(8, 'WAVE'))], ['avi', 'AVI video', and(s(0, 'RIFF'), s(8, 'AVI'))], ['mkv', 'Matroska or WebM video', at(0, 0x1a, 0x45, 0xdf, 0xa3)], ['mp3', 'MP3 sound', (d) => s(0, 'ID3')(d) || (d[0] === 0xff && (d[1] & 0xe6) === 0xe2)], ['aac', 'AAC sound', (d) => d[0] === 0xff && (d[1] & 0xf6) === 0xf0], ['flac', 'FLAC sound', s(0, 'fLaC')], ['ogg', 'Ogg sound or video', s(0, 'OggS')], ['mid', 'MIDI music', s(0, 'MThd')],
   ['zip', 'ZIP archive', at(0, 0x50, 0x4b, 3, 4)], ['zip', 'ZIP archive (empty)', at(0, 0x50, 0x4b, 5, 6)], ['rar', 'RAR archive', s(0, 'Rar!')], ['7z', '7-Zip archive', at(0, 0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c)], ['gz', 'Gzip archive', at(0, 0x1f, 0x8b)], ['xz', 'XZ archive', at(0, 0xfd, 0x37, 0x7a, 0x58, 0x5a)], ['bz2', 'Bzip2 archive', s(0, 'BZh')], ['zst', 'Zstandard archive', at(0, 0x28, 0xb5, 0x2f, 0xfd)], ['tar', 'TAR archive', s(257, 'ustar')],
@@ -39,9 +39,18 @@ const matches = (f, k) => { const e = ext(f.name); return !e || !k.ext || k.ext 
 T('file-type-detector', 'File Type Detector', 'What a file really is, whatever its name says', { f: FILES }, async (v) => { const l = []; for (const f of v.f) { const k = await sniff(f); l.push({ File: f.name, 'Really is': k.name, 'Usual ending': k.ext ? `.${k.ext}` : '–', 'Name fits': matches(f, k) ? '✓' : `✗ says .${ext(f.name)}`, Size: size(f.size) }); } return rows(l); }, 'magic bytes format');
 
 /* ---------- ZIP ---------- */
+// A name without the UTF-8 mark is in the code page of the PC that packed it, and the ZIP doesn't say which one.
+// Japanese letters always use bytes from 0x81 to 0x9f somewhere, and those are no letters in Western names.
+function nameReader(unzipSync, b) {
+  const raw = [], read = (code_, o) => (n) => new TextDecoder(code_, o).decode(n);
+  unzipSync(b, { filter: () => false, filenameDecoder: (n) => { raw.push(...n, 10); return ''; } });
+  const all = (code_) => { try { return read(code_, { fatal: true })(new Uint8Array(raw)); } catch { return null; } };
+  if (all('utf-8') !== null) return read('utf-8');
+  if (raw.some((x) => x > 0x80 && x < 0xa0) && /[\u3041-\u30fe\u4e00-\u9fff]/.test(all('shift_jis') ?? '')) return read('shift_jis');
+}
 async function entries(f) {
   const { unzipSync } = await import('fflate'), l = [], b = await bytesOf(f), v = new DataView(b.buffer);
-  try { unzipSync(b, { filter: (e) => { l.push({ name: e.name, size: e.originalSize, packed: e.size }); return false; } }); } catch { fail(`"${f.name}" could not be read as a ZIP. It may be damaged or another kind of archive.`); }
+  try { l.reader = nameReader(unzipSync, b); unzipSync(b, { filenameDecoder: l.reader, filter: (e) => { l.push({ name: e.name, size: e.originalSize, packed: e.size }); return false; } }); } catch { fail(`"${f.name}" could not be read as a ZIP. It may be damaged or another kind of archive.`); }
   l.locked = b.length > 30 && v.getUint32(0, true) === 0x04034b50 && (v.getUint16(6, true) & 1) === 1;
   return l;
 }
@@ -50,7 +59,7 @@ async function unpack(f, names) {
   if (l.locked) fail('This ZIP is protected with a password. The app can\'t open those yet. Windows or 7-Zip can.');
   const total = sum(l.filter((e) => !want || want.has(e.name)).map((e) => e.size));
   if (total > 2 ** 31) fail(`Unpacked this would be ${size(total)}, which is more than the app can hold at once.`);
-  try { return Object.entries(unzipSync(await bytesOf(f), { filter: (e) => !e.name.endsWith('/') && (!want || want.has(e.name)) })).map(([n, d]) => { const x = file(d, n.split('/').pop()); x.path = n; return x; }); } catch (e) { return fail(`Unpacking failed: ${e.message}`); }
+  try { return Object.entries(unzipSync(await bytesOf(f), { filenameDecoder: l.reader, filter: (e) => !e.name.endsWith('/') && (!want || want.has(e.name)) })).map(([n, d]) => { const x = file(d, n.split('/').pop()); x.path = n; return x; }); } catch (e) { return fail(`Unpacking failed: ${e.message}`); }
 }
 const browse = async (f) => {
   const l = await entries(f), dirs = l.filter((e) => e.name.endsWith('/')).length, get = (e) => btn('Save', async (ev) => { ev.target.disabled = true; try { save((await unpack(f, [e.name]))[0]); } finally { ev.target.disabled = false; } }, { class: 'btn small', 'aria-label': `Save ${e.name}` });
@@ -68,8 +77,42 @@ T('file-hash', 'File Hash', 'Checksums, and a check against the one you were giv
   // shortcut: each file is read whole, so about 2 GB is the limit; hash in pieces if bigger files matter.
   for (const [i, f] of v.f.entries()) { ctx.progress(i / v.f.length, f.name); await tick(); const b = await bytesOf(f).catch(() => fail(`"${f.name}" is too big to read at once.`)); const o = v.k === 'all' ? await allHashes(b) : { [{ 256: 'SHA-256', 512: 'SHA-512', 1: 'SHA-1', md5: 'MD5', crc: 'CRC32' }[v.k]]: v.k === 'md5' ? md5(b) : v.k === 'crc' ? crc32(b) : await sha(b, v.k) }; l.push([f, o]); }
   const w = v.want.trim().toLowerCase().replace(/[\s:]/g, ''), hit = w && l.find(([, o]) => Object.values(o).includes(w));
-  return parts(w ? (hit ? note(`✓ "${hit[0].name}" matches.`) : h('div', { class: 'error' }, 'No match. The file differs, or this is another kind of hash.')) : null, l.length === 1 ? l[0][1] : rows(l.flatMap(([f, o]) => Object.entries(o).map(([k, x]) => ({ File: f.name, Kind: k, Hash: x })))), l.length > 1 ? code(l.map(([f, o]) => `${Object.values(o)[0]}  ${where(f)}`).join('\n'), 'checksums.txt') : null);
+  return parts(w ? (hit ? note(`✓ "${hit[0].name}" matches.`) : bad('No match. The file differs, or this is another kind of hash.')) : null, l.length === 1 ? l[0][1] : rows(l.flatMap(([f, o]) => Object.entries(o).map(([k, x]) => ({ File: f.name, Kind: k, Hash: x })))), l.length > 1 ? code(l.map(([f, o]) => `${Object.values(o)[0]}  ${where(f)}`).join('\n'), 'checksums.txt') : null);
 }, 'checksum sha256 md5 verify');
+// The lines of a checksum list: "hash  name", "hash *name", "SHA256 (name) = hash", or both anywhere in a line of release notes.
+export const sumLines = (t) => t.split(/\r?\n/).flatMap((line) => {
+  const hash = line.match(/(?<![0-9a-z])[0-9a-f]{64}(?![0-9a-z])/i)?.[0];
+  if (!hash) return [];
+  const name = line.match(/^\\?[0-9a-f]{64} [ *](.+)$/i)?.[1] ?? line.match(/^SHA256 \((.+)\) = /i)?.[1] ?? line.replace(hash, '').replace(/\bsha-?256\b/i, '').replace(/^[\s|*`:=–-]+|[\s|*`:=–-]+$/g, '');
+  return [{ hash: hash.toLowerCase(), name: name.trim().replace(/\\/g, '/').replace(/^\.\//, '') }];
+});
+T('checksum-check', 'Checksum Check', 'Does a release folder match its SHA256SUMS.txt?', { f: FOLDER, sums: area('Checksum list (optional)', '', { rows: 4, hint: 'Leave this empty if the list is in the folder. Release notes work too: every line with a file name and a SHA-256 counts.' }) }, async (v, ctx) => {
+  const typed = v.sums.trim(), dir = (f) => where(f).slice(0, -f.name.length), have = new Map(v.f.map((f) => [where(f), f])), hashes = new Map(), out = [];
+  const lists = typed ? [] : v.f.filter((f) => /sums?(\.txt)?$|\.sha256$/i.test(f.name)), latest = v.f.filter((f) => f.name.toLowerCase() === 'latest.json');
+  // A pasted list has no place of its own, so its names start at the top of the folder.
+  const tops = new Set(v.f.map((f) => where(f).split('/')[0])), top = tops.size === 1 && v.f.every((f) => where(f).includes('/')) ? `${[...tops][0]}/` : '';
+  const want = sumLines(typed).map((x) => ({ ...x, by: 'your list', path: top + x.name }));
+  for (const l of lists) want.push(...sumLines(await l.text()).map((x) => { const name = x.name || base(l.name); return { hash: x.hash, name, by: l.name, path: dir(l) + name }; }));
+  if (!want.length) fail(typed || lists.length ? 'There is no SHA-256 in the checksum list.' : 'There is no SHA256SUMS.txt in this folder. Paste the list instead.');
+  for (const [i, w] of want.entries()) {
+    if (ctx.signal.aborted) return null;
+    ctx.progress(i / want.length, `Checking ${w.name}`); await tick();
+    const f = have.get(w.path);
+    // shortcut: each file is read whole, so about 2 GB is the limit; hash in pieces if bigger files matter.
+    if (f && !hashes.has(f)) hashes.set(f, await sha(await bytesOf(f).catch(() => fail(`"${f.name}" is too big to read at once.`)), 256));
+    out.push({ Result: !f ? '✗ Missing' : hashes.get(f) === w.hash ? '✓ OK' : '✗ Wrong', File: w.name, 'Listed in': w.by, 'Should be': w.hash, Is: f ? hashes.get(f) : '' });
+  }
+  // The updater's latest.json has no checksums. It names the installer and repeats the signature from the .sig file beside it.
+  for (const l of latest) {
+    let j = null; try { j = JSON.parse(await l.text()); } catch { out.push({ Result: '✗ Wrong', File: l.name, 'Listed in': l.name, 'Should be': 'valid JSON', Is: 'not valid' }); }
+    for (const p of Object.values(j?.platforms ?? {})) {
+      const name = String(p?.url ?? '').split(/[?#]/)[0].split('/').pop(), f = have.get(dir(l) + name), sig = have.get(`${dir(l)}${name}.sig`), same = !sig || (await sig.text()).trim() === String(p.signature ?? '').trim();
+      if (name) out.push({ Result: !f ? '✗ Missing' : same ? '✓ OK' : '✗ Wrong', File: name, 'Listed in': l.name, 'Should be': sig ? `signature as in ${sig.name}` : 'in the folder', Is: !f ? '' : same ? 'the same' : 'another signature' });
+    }
+  }
+  const n = (k) => out.filter((x) => x.Result.endsWith(k)).length, wrong = n('Wrong') + n('Missing'), extra = v.f.filter((f) => !hashes.has(f) && !lists.includes(f));
+  return parts(wrong ? bad(`✗ ${num(wrong)} of ${num(out.length)} entries do not match.`) : note('✓ Everything matches.'), { OK: num(n('OK')), Wrong: num(n('Wrong')), Missing: num(n('Missing')), 'Not in the list': num(extra.length) }, rows([...out.sort((a, b) => a.Result.endsWith('OK') - b.Result.endsWith('OK')), ...extra.map((f) => ({ Result: 'Not in the list', File: where(f).slice(top.length), 'Listed in': '–', 'Should be': '', Is: '' }))]));
+}, 'sha256sums verify release latest.json', { go: 'Check' });
 export const hexDump = (b, from = 0) => { const out = []; for (let i = 0; i < b.length; i += 16) { const r = b.subarray(i, i + 16); out.push(`${(from + i).toString(16).padStart(8, '0')}  ${hex(r).replace(/../g, '$& ').padEnd(48)} ${[...r].map((c) => (c > 31 && c < 127 ? String.fromCharCode(c) : '.')).join('')}`); } return out.join('\n'); };
 T('file-inspector', 'File Inspector', 'Type, size, dates, checksums and first bytes', { f: one('Drop any file', '*') }, async (v) => {
   const { f } = v, k = await sniff(f), b = await bytesOf(f).catch(() => fail('This file is too big to read at once.')), c = new Uint32Array(256); for (const x of b) c[x]++;

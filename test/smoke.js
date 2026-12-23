@@ -1,7 +1,10 @@
 // npm test: opens every tool in the real app with sample files, then checks answers that must be exact.
 // To look at a few tools only: CAT=images,pdf or ID=pdf-merge. V=1 prints every result.
+// KIT=dist/BaiserKit-win32-x64/BaiserKit.exe tries the commands with the packaged app.
+const { execFile } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const dgram = require('node:dgram');
-const { readFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { app } = require('electron');
@@ -24,6 +27,32 @@ async function quiet(win) {
   await wait(2500); await win.webContents.executeJavaScript('window.playFrame.remove()');
   web.close(); web.closeAllConnections(); udp.close();
   return { name: 'Nothing leaves this PC', ok: heard >= 2 && !hits, got: heard < 2 ? 'the listeners do not work' : `${hits} connections arrived` };
+}
+
+// Real commands, each a program of its own, as a script would start them.
+async function commands() {
+  const dir = mkdtempSync(path.join(app.getPath('temp'), 'baiserkit-commands-')), at = (...p) => path.join(dir, ...p), checks = [];
+  const [exe, ...first] = process.env.KIT ? [path.resolve(process.env.KIT)] : [process.execPath, path.join(__dirname, '..')];
+  const kit = (...a) => new Promise((ok) => { execFile(exe, [...first, '--', ...a], { cwd: dir }, (e, out, err) => ok({ code: e ? e.code : 0, out: out.trim(), err: err.trim() })); });
+  const says = async (name, a, code, test) => { const r = await kit(...a); let ok = false; try { ok = r.code === code && test(r); } catch { /* shown below */ } checks.push({ name: `Command: ${name}`, ok, got: JSON.stringify(r).slice(0, 600) }); };
+  const poem = 'secret words\n日本語\n', { zipSync } = require('fflate');
+  mkdirSync(at('release', '日本'), { recursive: true }); writeFileSync(at('poem.txt'), poem); writeFileSync(at('release', '日本', 'a.txt'), poem);
+  writeFileSync(at('release', 'SHA256SUMS.txt'), `${createHash('sha256').update(poem).digest('hex')}  日本/a.txt\n`);
+  writeFileSync(at('evil.zip'), zipSync({ '../../out.txt': new Uint8Array([49]), 'C:/x/con.txt': new Uint8Array([50]), 'fine/in.txt': new Uint8Array([51]) }));
+  await says('a hash', ['run', 'hash-generator', '--text', 'abc'], 0, (r) => /^SHA-256: ba7816bf8f01cfea/m.test(r.out) && !r.err);
+  await says('JSON output, a file for a text', ['run', 'word-counter', 'poem.txt', '-j'], 0, (r) => JSON.parse(r.out).results[0].value.Words === 3);
+  await says('counts only', ['run', 'reverse-lines', 'poem.txt', '-c'], 0, (r) => /Text: \d lines/.test(r.out) && !/secret|日/.test(r.out + r.err));
+  await says('a folder with its paths', ['run', 'checksum-check', 'release'], 0, (r) => /matches/.test(r.err));
+  writeFileSync(at('release', '日本', 'a.txt'), 'changed');
+  await says('a problem is exit code 1', ['run', 'checksum-check', 'release'], 1, (r) => /1 of 1 entries do not match/.test(r.err));
+  await says('a wrong option is exit code 2', ['run', 'hash-generator', '--colour', 'red'], 2, (r) => /no option --colour/.test(r.err) && !r.out);
+  await says('a file that is not there', ['run', 'file-hash', 'nope.txt'], 2, (r) => /no file or folder "nope.txt"/.test(r.err));
+  await says('names from a ZIP stay in the folder', ['run', 'zip-tool', 'evil.zip', '--mode', 'out', '-o', 'saved/here'], 0, () => !existsSync(at('out.txt')) && !existsSync(at('saved', 'out.txt')) && readFileSync(at('saved', 'here', 'fine', 'in.txt'), 'utf8') === '3');
+  writeFileSync(at('saved', 'here', 'fine', 'in.txt'), 'mine');
+  await says('nothing is replaced unasked', ['run', 'zip-tool', 'evil.zip', '--mode', 'out', '-o', 'saved/here'], 2, () => readFileSync(at('saved', 'here', 'fine', 'in.txt'), 'utf8') === 'mine');
+  await says('replaced with -f', ['run', 'zip-tool', 'evil.zip', '--mode', 'out', '-o', 'saved/here', '-f'], 0, () => readFileSync(at('saved', 'here', 'fine', 'in.txt'), 'utf8') === '3');
+  rmSync(dir, { recursive: true, force: true });
+  return checks;
 }
 
 module.exports = async (win) => {
@@ -58,7 +87,7 @@ module.exports = async (win) => {
     const exact = path.join(__dirname, 'exact.js');
     if (!some || process.env.EXACT) {
       const checks = await run(readFileSync(exact, 'utf8'));
-      checks.push(await quiet(win));
+      checks.push(await quiet(win), ...await commands());
       checks.filter((c) => !c.ok).forEach((c) => report(c.name, c.got));
       console.log(`${checks.length} exact checks`);
     }

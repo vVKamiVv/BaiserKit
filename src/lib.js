@@ -44,7 +44,7 @@ export const fail = (msg) => { throw new UserError(msg); };
 export class UserError extends Error { name = 'UserError'; }
 
 /* ---------- files ---------- */
-const MIME = {
+export const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif', gif: 'image/gif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml',
   pdf: 'application/pdf', zip: 'application/zip', json: 'application/json', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', html: 'text/html', md: 'text/markdown', css: 'text/css', js: 'text/javascript',
   wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', m4a: 'audio/mp4', sql: 'application/sql', ts: 'text/plain', yaml: 'text/yaml', xml: 'application/xml',
@@ -59,6 +59,12 @@ export function save(f, name = f.name || 'file') {
   h('a', { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+// Results go on to another tool. app.js asks which one.
+export const handOn = (...files) => dispatchEvent(new CustomEvent('use', { detail: files }));
+export const useBtn = (files, label = 'Use in…', cls = 'btn small') => btn(label, () => handOn(...files()), { class: cls });
+export const textBar = (value, name) => h('div', { class: 'copyrow' }, btn('Copy', () => copy(value), { class: 'btn main small' }), btn('Save', () => save(file(value, name)), { class: 'btn small' }), value && useBtn(() => [file(value, name, MIME[ext(name)] ?? 'text/plain')]));
+// The answer of a tool that checks something and found it bad. The command line ends with exit code 1.
+export const bad = (msg) => h('div', { class: 'error found' }, msg);
 export function uniqueNames(names) {
   const seen = new Set();
   return names.map((n) => {
@@ -157,7 +163,19 @@ const svgImage = (blob) => new Promise((ok, no) => {
   img.onerror = () => { URL.revokeObjectURL(url); no(new UserError('This SVG could not be drawn. It may be damaged.')); };
   img.src = url;
 });
+// PPM is what emulators and game ports write as raw screenshots: a short text header, then red, green and blue.
+function ppm(b, name) {
+  const m = new TextDecoder('latin1').decode(b.subarray(0, 1000)).match(/^P6(?:\s|#[^\n]*\n)+(\d+)(?:\s|#[^\n]*\n)+(\d+)(?:\s|#[^\n]*\n)+(\d+)\s/);
+  if (!m) fail(`"${name}" is not a PPM picture of the binary kind (P6).`);
+  const [w, ht, max] = m.slice(1).map(Number), from = m[0].length, wide = max > 255, c = canvas(w, ht);
+  if (b.length < from + w * ht * (wide ? 6 : 3)) fail(`"${name}" is cut off. It should hold ${w} × ${ht} pixels.`);
+  const at = wide ? (i) => ((b[from + 2 * i] * 256 + b[from + 2 * i + 1]) * 255) / max : (i) => (b[from + i] * 255) / max, img = new ImageData(w, ht), d = img.data;
+  for (let i = 0, o = 0; o < d.length; o += 4) { d[o] = at(i++); d[o + 1] = at(i++); d[o + 2] = at(i++); d[o + 3] = 255; }
+  g2d(c).putImageData(img, 0, 0);
+  return c;
+}
 export async function loadImage(f, svgWidth) {
+  if (ext(f.name ?? '') === 'ppm') return ppm(await bytesOf(f), f.name);
   if (f.type === 'image/svg+xml' || ext(f.name ?? '') === 'svg') {
     const doc = new DOMParser().parseFromString(await f.text(), 'image/svg+xml');
     const root = doc.documentElement;
@@ -187,7 +205,16 @@ export async function loadImage(f, svgWidth) {
   bmp.close();
   return c;
 }
-const blobOf = (c, type, q) => new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('The image could not be encoded.'))), type, q));
+// In a worker, because a page encodes only in idle moments, and a hidden window hardly has any: seconds for each picture.
+let encoder = null, jobs = 0;
+export async function blobOf(c, type, quality) {
+  const bitmap = await createImageBitmap(c), id = ++jobs;
+  encoder ??= new Worker('/encode-worker.js');
+  return new Promise((ok, no) => {
+    const done = ({ data }) => { if (data.id !== id) return; encoder.removeEventListener('message', done); if (data.blob) ok(data.blob); else no(new Error('The picture could not be encoded. It may be too large.')); };
+    encoder.addEventListener('message', done); encoder.postMessage({ id, bitmap, type, quality }, [bitmap]);
+  });
+}
 function bmpBytes(c) {
   const { width: w, height: ht } = c;
   const src = g2d(c).getImageData(0, 0, w, ht).data;

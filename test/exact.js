@@ -166,6 +166,48 @@
 
   const font = flat(await call('font-inspector', { f: await sample('font') })).find((x) => x?.Name); add('A WOFF2 font is unpacked and read', /Noto Serif JP/.test(font?.Name) && /^WOFF2/.test(font.Format), font);
 
+  /* ---------- from one tool to the next ---------- */
+  const app = await import('/app.js'), ids = (...f) => app.toolsFor(f, Infinity).map((t) => t.id), press = (label) => [...document.querySelectorAll('#main button')].find((b) => b.textContent === label).click();
+  const choose = async (q) => { const i = document.getElementById('search-input'); i.value = q; i.dispatchEvent(new Event('input')); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await new Promise((ok) => { setTimeout(ok, 900); }); return location.hash; };
+  await T.open('json-formatter'); press('Use in…'); add('A text goes on to the next tool', await choose('json minifier') === '#/json-minifier' && /\[|\{/.test(document.querySelector('#main textarea').value), `${location.hash} ${document.querySelector('#main textarea')?.value}`);
+  await T.open('image-resize'); press('Use in…'); add('A picture goes on to the next tool', await choose('grayscale') !== '#/image-resize' && document.querySelectorAll('#main .filelist li').length === 1, `${location.hash} ${document.querySelectorAll('#main .filelist li').length}`);
+  let fit = ids(await sample('txt')); add('A text file finds the text tools', fit.includes('word-counter') && !fit.includes('image-crop'), fit);
+  fit = ids(await sample('png'), await sample('jpg')); add('Two pictures find tools that take both', fit.includes('image-compress') && fit.includes('image-compare') && !fit.includes('image-crop'), fit);
+
+  /* ---------- game files ---------- */
+  const ppmOf = (head, ...px) => L.file(new Uint8Array([...L.utf8(head), ...px]), 'shot.ppm'), dots = async (f) => { const c = await L.loadImage(f); return `${c.width}x${c.height} ${[...L.g2d(c).getImageData(0, 0, c.width, c.height).data]}`; };
+  await is('PPM', dots(ppmOf('P6\n# a note\n2 1\n255\n', 1, 2, 3, 10, 35, 9)), '2x1 1,2,3,255,10,35,9,255');
+  await is('PPM with 16 bits', dots(ppmOf('P6 1 1 65535\n', 255, 255, 128, 0, 0, 0)), '1x1 255,128,0,255');
+  await refuses('A cut-off PPM', () => dots(ppmOf('P6 2 2 255\n', 1, 2, 3)));
+  // A ZIP whose names are raw bytes without the UTF-8 mark, as old Japanese and Western packers write them.
+  const oldZip = async (...names) => { const { zipSync } = await import('fflate'), z = zipSync(Object.fromEntries(names.map((n, i) => [`${i}`.padEnd(n.length, 'q'), L.utf8(`inside ${i}`)]))); names.forEach((n, i) => { const mark = [...L.utf8(`${i}`.padEnd(n.length, 'q'))]; for (let p = 0; p < z.length - n.length; p++) if (mark.every((b, k) => z[p + k] === b)) z.set(n, p); }); return L.file(z, 'old.zip'); };
+  const sjis = [0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x2f, 0x83, 0x5c, 0x2e, 0x74, 0x78, 0x74], ascii = [...L.utf8('readme.txt')], jp = await oldZip(sjis, ascii);
+  await says('Japanese names in an old ZIP', 'zip-browser', { f: jp }, '日本語/ソ.txt', 'readme.txt');
+  await is('Unpacking keeps Japanese names', call('zip-tool', { mode: 'out', f: [jp] }).then(async (r) => (await Promise.all(filesOf(r).map(async (f) => `${f.path}=${await f.text()}`))).sort().join()), 'readme.txt=inside 1,日本語/ソ.txt=inside 0');
+  await says('Western names in an old ZIP', 'zip-browser', { f: await oldZip([0x4d, 0xe9, 0x64, 0x61, 0x72, 0x64, 0x2e, 0x74], [0xfc, 0x62, 0x65, 0x72, 0x2e, 0x74]) }, 'Médard.t', 'über.t');
+  await says('Names used twice in JSON', 'json-validator', { json: '{"a": 1,\n "b": {"a": 2, "\\u0061": 3},\n "a": 4}' }, 'used twice', '"Line":2,"Character":16', '"Line":3,"Character":2');
+  await says('JSON without repeats', 'json-validator', { json: '[{"a":1},{"a":2}]' }, '"Result":"Valid JSON"');
+  await is('Markdown wrapped at a chosen width', call('markdown-formatter', { [Object.keys((await import('/registry.js')).tools.get('markdown-formatter').fields)[0]]: 'one two three four five six seven eight', wrap: 'always', w: 20 }).then((r) => r.value), 'one two three four\nfive six seven eight\n');
+  // Runs of frames: a white block on grey that moves two pixels a frame.
+  const frame = (name, x, extra) => { const c = L.canvas(80, 45, '#808080'), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(x, 10, 12, 12); extra?.(g); const d = L.g2d(c).getImageData(0, 0, 80, 45).data, b = []; for (let i = 0; i < d.length; i += 4) b.push(d[i], d[i + 1], d[i + 2]); const f = L.file(new Uint8Array([...L.utf8('P6\n80 45\n255\n'), ...b]), `${name}.ppm`); f.path = `run/${name}.ppm`; return f; };
+  const dot = (g) => { g.fillStyle = '#b28080'; g.fillRect(7, 3, 1, 1); }, still = [frame('a', 30)], spoiled = [frame('b', 30, dot)], pad = (i) => String(i).padStart(3, '0');
+  await says('One changed pixel is found', 'frame-compare', { a: still, b: spoiled }, '1 of 3,600', '"Biggest at":"7, 3"', '"red 50, green 0, blue 0, alpha 0"', '7, 3 · 1 × 1');
+  await says('An area that does not count', 'frame-compare', { a: still, b: spoiled, r: [{ x: 0, y: 0, w: 0.2, h: 0.2 }] }, '"Pixels that differ":"0 of 3,', 'Exactly the same');
+  await says('Only one area counts', 'frame-compare', { a: still, b: spoiled, r: [{ x: 0, y: 0, w: 0.1, h: 1 }], side: 'only' }, '1 of 360');
+  const runA = L.range(20, (i) => frame(`f${pad(i)}`, 2 * i)), late = L.range(20, (i) => frame(`f${pad(i)}`, 2 * Math.max(0, i - 3))), half = L.range(20, (i) => frame(`g${pad(i)}`, 4 * Math.floor(i / 2)));
+  const timing = async (b, v) => Object.assign({}, ...flat(await call('frame-compare', { a: runA, b, ...v })).filter((x) => x?.Timing));
+  let run = await timing(late); add('A run three frames late', /^B is 3 frames late \(16 of 17/.test(run.Timing) && run['Frames that differ'] === '0 of 17' && run['Without a partner'] === '3', run);
+  run = await timing(late, { reach: 0 }); add('No search, so every moved frame differs', /^In step/.test(run.Timing) && run['Frames that differ'] === '19 of 20', run);
+  run = await timing(half); add('Repeated frames are counted', run['New pictures in A'] === '20 in 20 frames' && run['New pictures in B'] === '10 in 20 frames', run);
+  await says('Strip of new and repeated frames', 'frame-compare', { a: runA, b: half }, 'A f000  ####################', 'B g000  #.#.#.#.#.#.#.#.#.#.');
+  const flash = (g) => { g.fillStyle = '#ff0000'; g.fillRect(60, 30, 10, 10); };
+  await says('A flicker is found', 'flicker-finder', { a: L.range(12, (i) => frame(`f${pad(i)}`, 2 * i, i === 7 ? flash : null)) }, '"Flickers":"1"', '"Frame":"f007"', '60, 30 · 10 × 10');
+  await says('Things that stay are no flicker', 'flicker-finder', { a: L.range(12, (i) => frame(`f${pad(i)}`, 2 * i, i > 6 ? flash : null)) }, 'No flicker found');
+  const put = (path, body) => { const f = L.file(body, path.split('/').pop()); f.path = path; return f; }, abcSum = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', nil = '0'.repeat(64);
+  const release = [put('rel/a.exe', 'abc'), put('rel/a.exe.sig', 'SIG\n'), put('rel/b.zip', 'abc'), put('rel/new.txt', 'x'), put('rel/latest.json', JSON.stringify({ platforms: { w: { url: 'https://example.org/v1/a.exe', signature: 'SIG' }, m: { url: 'https://example.org/v1/a.dmg', signature: '' } } }))];
+  await says('Checksum list with every kind of fault', 'checksum-check', { f: [...release, put('rel/SHA256SUMS.txt', `${abcSum}  a.exe\r\n${nil} *b.zip\r\n${abcSum}  gone.zip\r\n`)] }, '3 of 5', '"OK":"2","Wrong":"1","Missing":"2","Not in the list":"3"');
+  await says('Checksums in release notes', 'checksum-check', { f: release.slice(0, 1), sums: `| File | SHA-256 |\n|---|---|\n| \`a.exe\` | \`${abcSum.toUpperCase()}\` |` }, '✓ Everything matches');
+
   await T.open('pdf-viewer'); add('The PDF viewer starts on the first page', document.querySelector('.reader').scrollTop < 20, document.querySelector('.reader').scrollTop);
 
   return out;

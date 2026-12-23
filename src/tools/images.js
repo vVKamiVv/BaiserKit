@@ -27,7 +27,7 @@ const info = (r, c) => { r.info = `${c.width} × ${c.height}`; return r; };
 export const put = async (c, v, f, tail = '') => info(await encode(c, v.fmt || kindOf(f), v.q ?? 92, base(f.name) + tail), c);
 export async function each(files, ctx, fn) {
   const out = [];
-  for (const [i, f] of files.entries()) { if (ctx.signal.aborted) return out; ctx.progress(i / files.length, `${f.name} (${i + 1} of ${files.length})`); await tick(); out.push(await fn(f, i)); }
+  for (const [i, f] of files.entries()) { if (ctx.signal.aborted) return out; ctx.progress(i / files.length, `${f.name} (${i + 1} of ${files.length})`); await tick(); out.push(await fn(f, i)); if (files.length > 24) seen.delete(f); } // a folder of 4K frames would fill the memory
   return out.flat();
 }
 const saved = (a, b) => (b <= a ? `${num((1 - b / a) * 100, 1)}% smaller` : `${num((b / a - 1) * 100, 1)}% bigger`);

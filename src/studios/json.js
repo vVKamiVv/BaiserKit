@@ -1,5 +1,5 @@
 // JSON Studio: an editor on the left, a view of the same data on the right.
-import { btn, copy, file, h, num, save, store, toast } from '../lib.js';
+import { btn, copy, file, h, num, save, store, toast, useBtn } from '../lib.js';
 import { codeView } from '../views.js';
 import { objects, parse, typed } from '../csv.js';
 import { flatten, jsonError, jsonPath, jsonTree, kind, parseJson, schemaOf, sortKeys, typescript, unflatten } from '../json.js';
@@ -44,7 +44,7 @@ export function jsonStudio(root, { files = [] } = {}) {
   const S = { class: 'btn small' };
   const tabs = h('div', { class: 'bar' }, [['tree', 'Tree'], ['table', 'Table'], ['typescript', 'TypeScript'], ['schema', 'Schema'], ['yaml', 'YAML'], ['csv', 'CSV']].map(([k, l]) => { const b = btn(l, () => { tab = k; [...tabs.children].forEach((x) => x.setAttribute('aria-pressed', x === b)); draw(); }, { ...S, 'aria-pressed': k === tab }); return b; }));
   root.append(h('div', { class: 'studio' }, h('div', { class: 'bar' }, btn('Open file', () => input.click(), S), input, btn('Format', on((x) => x), { class: 'btn main small' }), btn('Minify', on((x) => x, 0), S), btn('Sort names', on(sortKeys), S), btn('Flatten', on((x) => flatten(x)), S), btn('Unflatten', on(unflatten), S), h('span', { class: 'sep' }),
-    btn('Undo', () => { if (past.length) { ta.value = past.pop(); draw(); } }, S), btn('Copy', () => copy(ta.value), S), btn('Save', () => save(file(ta.value, 'data.json')), S)), status,
+    btn('Undo', () => { if (past.length) { ta.value = past.pop(); draw(); } }, S), btn('Copy', () => copy(ta.value), S), btn('Save', () => save(file(ta.value, 'data.json')), S), useBtn(() => [file(ta.value, 'data.json')])), status,
   h('div', { class: 'half' }, ta, h('div', { class: 'studio', style: { alignContent: 'start', minWidth: 0 } }, h('div', { class: 'bar' }, q), tabs, out))));
   if (files.length) read(files[0]); else draw();
   return () => clearTimeout(timer);

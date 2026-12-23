@@ -194,7 +194,7 @@ export function board(opts) {
   new ResizeObserver(() => { if (wrap.clientWidth !== width) { width = wrap.clientWidth; draw(); } }).observe(wrap);
 
   const done = () => opts.change?.();
-  const file = h('input', { type: 'file', hidden: true, accept: 'image/*,.heic', onchange: () => { if (file.files[0]) b.addImage(file.files[0]).catch((e) => opts.problem?.(e)); file.value = ''; } });
+  const file = h('input', { type: 'file', hidden: true, accept: 'image/*,.heic,.ppm', onchange: () => { if (file.files[0]) b.addImage(file.files[0]).catch((e) => opts.problem?.(e)); file.value = ''; } });
   const tools = {};
   Object.assign(b, {
     draw, sync,

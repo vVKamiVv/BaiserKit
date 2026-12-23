@@ -66,6 +66,7 @@
     csv: async () => L.file('name,qty\nTea,2\nInk,5\n', 'table.csv'),
     json: async () => L.file('[{"a":1,"b":"x"},{"a":2,"b":"y"}]', 'data.json'),
     zip: async () => L.zip([await sample('txt'), await sample('png')], 'pack.zip'),
+    sums: async () => L.file(`${await (await import('/hash.js')).sha(await L.bytesOf(await sample('txt')), 256)}  notes.txt\n`, 'SHA256SUMS.txt'),
     qr: async () => filesOf(await call('qr-generator', { t: 'https://example.org/hello' })).find((f) => f.type === 'image/png'),
     font: async () => L.file(await (await fetch('/fonts/kanji.woff2')).blob(), 'kanji.woff2'),
     sealed: async () => { const r = await call('encrypt-file', { f: [await sample('txt')], pw: 'pw', pw2: 'pw' }); return r.list.flat().find((x) => x instanceof File); },
@@ -96,7 +97,7 @@
 
   /* ---------- driving ---------- */
   // Files a tool gets when its field says no more than "a picture" or "any file".
-  const GIVE = { 'qr-scanner': ['qr'], 'pdf-unlock': ['locked'], 'pdf-change-password': ['locked'], 'pdf-compare': ['pdf', 'pdf2'], 'pdf-merge': ['pdf', 'pdf2'], 'pdf-interleave': ['pdf', 'pdf2'], 'decrypt-file': ['sealed'], 'zip-browser': ['zip'], 'zip-tool': ['txt', 'png'], 'zip-create': ['txt', 'png', 'csv'], 'gif-to-png': ['gif'], 'gif-frames': ['gif'], 'duplicate-files': ['txt', 'txt', 'png'], 'file-compare': ['txt', 'csv'], 'image-compare': ['png', 'png2'], 'exif-viewer': ['jpg'], 'exif-remover': ['jpg'], 'image-metadata': ['jpg'], 'remove-metadata': ['jpg'], 'svg-to-png': ['svg'], 'batch-rename': ['txt', 'png'], 'file-type-detector': ['png', 'txt', 'zip', 'docx'] };
+  const GIVE = { 'qr-scanner': ['qr'], 'checksum-check': ['txt', 'png', 'sums'], 'pdf-unlock': ['locked'], 'pdf-change-password': ['locked'], 'pdf-compare': ['pdf', 'pdf2'], 'pdf-merge': ['pdf', 'pdf2'], 'pdf-interleave': ['pdf', 'pdf2'], 'decrypt-file': ['sealed'], 'zip-browser': ['zip'], 'zip-tool': ['txt', 'png'], 'zip-create': ['txt', 'png', 'csv'], 'gif-to-png': ['gif'], 'gif-frames': ['gif'], 'duplicate-files': ['txt', 'txt', 'png'], 'file-compare': ['txt', 'csv'], 'image-compare': ['png', 'png2'], 'exif-viewer': ['jpg'], 'exif-remover': ['jpg'], 'image-metadata': ['jpg'], 'remove-metadata': ['jpg'], 'svg-to-png': ['svg'], 'batch-rename': ['txt', 'png'], 'file-type-detector': ['png', 'txt', 'zip', 'docx'] };
   const SET = { 'pdf-unlock': { password: 'open' }, 'pdf-change-password': { password: 'open', user: 'new', user2: 'new' }, 'pdf-protect': { user: 'open', user2: 'open' }, 'pdf-extract': { pages: '2, 4' }, 'pdf-delete-pages': { pages: '2-3' }, 'pdf-duplicate': { pages: '1' }, 'encrypt-file': { pw: 'pw', pw2: 'pw' }, 'decrypt-file': { pw: 'pw' }, 'encrypt-text': { pw: 'pw', pw2: 'pw' } };
   const BY_EXT = [['.docx', 'docx'], ['.pptx', 'pptx'], ['.xlsx', 'xlsx'], ['.ttf', 'font'], ['.pdf', 'pdf'], ['.svg', 'svg'], ['.gif', 'gif'], ['.webp', 'webp'], ['.avif', 'avif'], ['.bmp', 'bmp'], ['.jpg', 'jpg'], ['.jpeg', 'jpg'], ['.png', 'png'], ['.html', 'html'], ['.md', 'md'], ['.csv', 'csv'], ['.json', 'json'], ['.txt', 'txt']];
   const kinds = (accept) => (accept === '*' ? ['png', 'txt'] : accept.startsWith('audio/') ? ['wav', 'wav'] : accept.startsWith('video/') ? ['webm', 'webm'] : /^\.heic/.test(accept) ? [] : accept.startsWith('image/*') ? ['png', 'jpg', 'png2'] : [BY_EXT.find(([e]) => accept.split(',').some((a) => a.trim() === e || (e.length > 3 && a.trim() === `image/${e.slice(1)}`)))?.[1]].filter(Boolean));
@@ -119,7 +120,8 @@
   }
   const give = (input, list) => { const dt = new DataTransfer(); list.forEach((f) => dt.items.add(f)); input.files = dt.files; input.dispatchEvent(new Event('change')); };
   async function open(id, limit = 60_000) {
-    const t = tools.get(id), main = document.getElementById('main'), shown = () => [...main.querySelectorAll('.error')].filter((e) => e.checkVisibility()).map((e) => e.innerText).join(' | ');
+    const wide = () => [document.scrollingElement, main].some((e) => e.scrollWidth > e.clientWidth + 1) ? 'the page scrolls sideways' : '';
+    const t = tools.get(id), main = document.getElementById('main'), shown = () => [...main.querySelectorAll('.error:not(.found)')].filter((e) => e.checkVisibility()).map((e) => e.innerText).join(' | ') || wide();
     location.hash = `#/${id}`;
     await wait(80);
     if (t.mount) {

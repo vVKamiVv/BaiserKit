@@ -39,7 +39,7 @@ export const span = (label, from, o = {}) => ({ t: 'span', label, from, ...o });
 // Page thumbnails of the PDF in field `of`, picked by clicking. The value is text such as "1-3, 5".
 export const pages = (label, o = {}) => ({ t: 'pages', label, of: 'file', def: '', ...o });
 
-export const IMG = 'image/*,.heic,.heif';
+export const IMG = 'image/*,.heic,.heif,.ppm';
 export const PDF = '.pdf';
 export const AUD = 'audio/*,video/*';
 export const VID = 'video/*';

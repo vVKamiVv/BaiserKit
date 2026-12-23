@@ -1,5 +1,5 @@
 // Social Image Maker: a blank canvas in the size of a site, with a background and layers on top.
-import { btn, canvas, cover, encode, h, loadImage, save, size } from '../lib.js';
+import { btn, canvas, cover, encode, h, handOn, loadImage, save, size } from '../lib.js';
 import { IMG } from '../registry.js';
 import { gradient } from '../fx.js';
 import { board, choice, colorBox, copyList, history, keys, slider } from './layers.js';
@@ -54,10 +54,10 @@ export function imageMaker(root) {
     ].filter(Boolean));
   }
   const fmt = choice('Save as', [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']], 'png', () => {});
-  const saveBtn = btn('Save', async () => { saveBtn.disabled = true; try { const [w, ht] = dims(), c = canvas(w, ht), g = c.getContext('2d'); g.drawImage(background(), 0, 0); b.paint(g); const f = await encode(c, fmt.querySelector('select').value, 93, s.size); save(f); info.textContent = `${w} × ${ht}, ${size(f.size)}`; } catch (e) { problem(e); } saveBtn.disabled = false; }, { class: 'btn main' });
+  const done = (label, then, cls) => { const el = btn(label, async () => { el.disabled = true; try { const [w, ht] = dims(), c = canvas(w, ht), g = c.getContext('2d'); g.drawImage(background(), 0, 0); b.paint(g); const f = await encode(c, fmt.querySelector('select').value, 93, s.size); then(f); info.textContent = `${w} × ${ht}, ${size(f.size)}`; } catch (e) { problem(e); } el.disabled = false; }, { class: cls }); return el; };
   start('Headline'); hist.reset(); panel();
   page.append(err, h('div', { class: 'bar' }, b.bar(['select', 'text', 'rect', 'ellipse', 'line', 'arrow', 'pen', 'image']), h('span', { class: 'sep' }), btn('Undo', () => hist.undo(), S), btn('Redo', () => hist.redo(), S), h('span', { class: 'sep' }), b.zoomBar(), input),
-    h('div', { class: 'split' }, b.el, h('div', { class: 'side' }, b.side, h('hr', { style: { width: '100%', border: 0, borderTop: '1px solid var(--soft)' } }), pane, fmt, h('div', { class: 'copyrow' }, saveBtn), info)));
+    h('div', { class: 'split' }, b.el, h('div', { class: 'side' }, b.side, h('hr', { style: { width: '100%', border: 0, borderTop: '1px solid var(--soft)' } }), pane, fmt, h('div', { class: 'copyrow' }, done('Save', save, 'btn main'), done('Use in…', handOn, 'btn')), info)));
   keys(page, hist, b);
   root.append(page); b.draw();
 }

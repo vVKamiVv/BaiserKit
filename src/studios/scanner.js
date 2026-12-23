@@ -1,5 +1,5 @@
 // Reads QR codes from pictures or the camera.
-import { btn, canvas, copy, g2d, h, loadImage, scaled, umd } from '../lib.js';
+import { btn, canvas, g2d, h, loadImage, scaled, textBar, umd } from '../lib.js';
 import { accepts, dropZone } from '../form.js';
 import { IMG } from '../registry.js';
 
@@ -25,7 +25,7 @@ export function scanner(root, { files = [] } = {}) {
   let stream = null, timer = 0;
   const out = h('div', { class: 'studio', role: 'status' });
   const video = h('video', { muted: true, playsInline: true, hidden: true, style: { width: '100%', background: '#000' } });
-  const found = (s) => out.replaceChildren(h('div', { class: 'note' }, kind(s)), h('pre', { class: 'text-out big' }, s), h('div', { class: 'copyrow' }, btn('Copy', () => copy(s), { class: 'btn main small' })));
+  const found = (s) => out.replaceChildren(h('div', { class: 'note' }, kind(s)), h('pre', { class: 'text-out big' }, s), textBar(s, 'code.txt'));
   const err = (m) => out.replaceChildren(h('div', { class: 'error' }, m));
   const read = async (list) => {
     const f = list.find((x) => accepts(IMG, x));

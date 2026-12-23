@@ -21,6 +21,8 @@ color-extractor
 image-palette
 image-dimensions
 image-compare
+frame-compare
+flicker-finder
 image-watermark
 image-watermark-remover
 image-filters
@@ -383,6 +385,7 @@ file-compare
 folder-inspector
 zip-browser
 file-hash
+checksum-check
 # utilities
 unit-converter
 compound-interest

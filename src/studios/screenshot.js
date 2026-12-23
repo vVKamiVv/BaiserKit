@@ -1,5 +1,5 @@
 // Screenshot Studio: a backdrop, a window or device frame, a tilt, and notes on top.
-import { base, btn, canvas, encode, h, loadImage, save, size, toast } from '../lib.js';
+import { base, btn, canvas, encode, h, handOn, loadImage, save, size, toast } from '../lib.js';
 import { accepts, dropZone, onPaste } from '../form.js';
 import { IMG } from '../registry.js';
 import { FRAMES, RATIOS, backdrop, frame } from '../frames.js';
@@ -54,10 +54,11 @@ export function screenshotStudio(root, { files = [] }) {
     const fmt = choice('Save as', [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']], 'png', () => {}), info = h('small', { class: 'muted' });
     const render = () => { const c = compose(false), g = c.getContext('2d'); g.shadowColor = 'transparent'; g.translate(c.at[0], c.at[1]); b.paint(g, (o) => !BURN.includes(o.t)); return c; };
     const busy = (f) => async (e) => { const el = e.currentTarget; el.disabled = true; info.textContent = 'Working…'; await new Promise((ok) => setTimeout(ok, 30)); try { err.hidden = true; await f(); } catch (x) { info.textContent = ''; problem(x); } el.disabled = false; };
+    const done = (then) => busy(async () => { const c = render(), f = await encode(c, fmt.querySelector('select').value, 95, `${name}-styled`); then(f); info.textContent = `${c.width} × ${c.height}, ${size(f.size)}`; });
     page.append(
       h('div', { class: 'bar' }, b.bar(['select', 'arrow', 'text', 'rect', 'ellipse', 'line', 'pen', 'highlight', 'blur', 'pixel', 'cover', 'image']), h('span', { class: 'sep' }), btn('Undo', () => hist.undo(), S), btn('Redo', () => hist.redo(), S), h('span', { class: 'sep' }), b.zoomBar(), btn('Other picture', () => { b = null; page.replaceChildren(); root.insertBefore(drop, page); }, S)),
       h('div', { class: 'split' }, b.el, h('div', { class: 'side' }, b.side, h('hr', { style: { width: '100%', border: 0, borderTop: '1px solid var(--soft)' } }), pane, fmt,
-        h('div', { class: 'copyrow' }, btn('Save', busy(async () => { const c = render(), f = await encode(c, fmt.querySelector('select').value, 95, `${name}-styled`); save(f); info.textContent = `${c.width} × ${c.height}, ${size(f.size)}`; }), { class: 'btn main' }), btn('Copy', busy(async () => { const f = await encode(render(), 'png', 100, name); await navigator.clipboard.write([new ClipboardItem({ 'image/png': f })]); info.textContent = ''; toast('Copied'); }))), info,
+        h('div', { class: 'copyrow' }, btn('Save', done(save), { class: 'btn main' }), btn('Use in…', done(handOn)), btn('Copy', busy(async () => { const f = await encode(render(), 'png', 100, name); await navigator.clipboard.write([new ClipboardItem({ 'image/png': f })]); info.textContent = ''; toast('Copied'); }))), info,
         h('small', { class: 'muted' }, 'Weakly blurred text can sometimes be read again. Use Cover for passwords and numbers.'))));
     keys(page, { undo: () => hist.undo(), redo: () => hist.redo() }, b);
     panel(); b.draw();

@@ -1,5 +1,5 @@
 // Result views that several tools share: diffs, highlighted code, charts, text editors.
-import { btn, copy, esc, file, h, num, save, sum } from './lib.js';
+import { btn, esc, file, h, num, save, sum, textBar } from './lib.js';
 
 /* ---------- diff ---------- */
 const DIFF_CSS = { add: 'color-mix(in srgb, var(--good) 24%, transparent)', del: 'color-mix(in srgb, var(--bad) 28%, transparent)' };
@@ -46,7 +46,7 @@ export const HL_CSS = (c = (k) => `var(${HL[k]})`) => `.hljs-keyword,.hljs-selec
 export async function codeView(text, lang, name = 'result.txt') {
   const pre = h('pre', { class: 'text-out', tabIndex: 0 });
   if (text.length < 200_000) pre.innerHTML = (await highlight(text, lang)).html; else pre.textContent = text;
-  return h('div', { class: 'field' }, h('style', {}, HL_CSS()), pre, h('div', { class: 'copyrow' }, btn('Copy', () => copy(text), { class: 'btn main small' }), btn('Save', () => save(file(text, name)), { class: 'btn small' })));
+  return h('div', { class: 'field' }, h('style', {}, HL_CSS()), pre, textBar(text, name));
 }
 
 /* ---------- charts: plain SVG, one or more series ---------- */

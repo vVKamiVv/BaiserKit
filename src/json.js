@@ -2,7 +2,8 @@
 import { btn, copy, fail, h, num } from './lib.js';
 
 // Finds the first mistake, because the browser's own message often has no position.
-export function jsonError(s) {
+// A name used twice in one object is allowed but loses data. Those go into `twice` as { name, at }.
+export function jsonError(s, twice) {
   let i = 0;
   const bad = (msg) => { throw { at: Math.min(i, s.length), msg }; };
   const ws = () => { while (' \t\n\r'.includes(s[i]) && i < s.length) i++; };
@@ -18,13 +19,13 @@ export function jsonError(s) {
     ws();
     const c = s[i];
     if (c === '{' || c === '[') {
-      const end = c === '{' ? '}' : ']';
+      const end = c === '{' ? '}' : ']', names = new Set();
       i++; ws();
       if (s[i] === end) { i++; return; }
       for (;;) {
         ws();
         if (s[i] === end) bad(`There is a comma before the closing ${end}.`);
-        if (c === '{') { if (s[i] !== '"') bad(s[i] === undefined ? 'The object is not closed.' : 'A name in double quotes is missing here.'); str(); ws(); if (s[i] !== ':') bad('A colon is missing after the name.'); i++; }
+        if (c === '{') { if (s[i] !== '"') bad(s[i] === undefined ? 'The object is not closed.' : 'A name in double quotes is missing here.'); const at = i; str(); if (twice) { const name = JSON.parse(s.slice(at, i)); if (names.has(name)) twice.push({ name, at }); names.add(name); } ws(); if (s[i] !== ':') bad('A colon is missing after the name.'); i++; }
         val(); ws();
         if (s[i] === ',') { i++; continue; }
         if (s[i] === end) { i++; return; }

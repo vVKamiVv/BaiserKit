@@ -1,5 +1,5 @@
 // CSV Studio: a table you can sort, filter, clean and chart. Every change makes a new table, so undo keeps the old ones.
-import { btn, clamp, fail, file, h, num, range, regex, reEscape, save, sig, toast } from '../lib.js';
+import { btn, clamp, fail, file, h, handOn, num, range, regex, reEscape, save, sig, toast } from '../lib.js';
 import { accepts, dropZone } from '../form.js';
 import { chart } from '../views.js';
 import { chartOf, column, csvOf, FNS, KINDS, objects, parse, toNum, typed, unparse } from '../csv.js';
@@ -83,7 +83,7 @@ export function csvStudio(root, { files = [] } = {}) {
     const side = h('div', { class: 'panel studio' }, tabs, panels[tab]());
     const body = tab === 'chart' ? h('div', { class: 'studio' }, side, tableEl()) : h('div', { class: 'split' }, tableEl(), side);
     box.replaceChildren(h('div', { class: 'bar' }, h('strong', {}, name), small('Open another', () => start()), small(`Undo${past.length ? ` (${past.length})` : ''}`, () => { if (past.length) { t = past.pop(); sort = null; sel = clamp(sel, 0, t.cols.length - 1); filter.c = clamp(filter.c, 0, t.cols.length - 1); draw(); } }), h('span', { class: 'sep' }),
-      small('Save CSV', async () => save(file(`\uFEFF${await csvOf(t)}`, `${name}.csv`))), small('Save TSV', async () => save(file(`\uFEFF${await unparse([t.cols, ...t.rows], '\t')}`, `${name}.tsv`))), small('Save JSON', () => save(file(JSON.stringify(objects(t, typed), null, 2), `${name}.json`)))),
+      small('Save CSV', async () => save(file(`\uFEFF${await csvOf(t)}`, `${name}.csv`))), small('Save TSV', async () => save(file(`\uFEFF${await unparse([t.cols, ...t.rows], '\t')}`, `${name}.tsv`))), small('Save JSON', () => save(file(JSON.stringify(objects(t, typed), null, 2), `${name}.json`))), small('Use in…', async () => handOn(file(await csvOf(t), `${name}.csv`)))),
     h('div', { class: 'bar' }, find, h('span', { class: 'sep' }), 'Where', sel_(cols(), filter.c, (v) => { filter.c = +v; draw(); }, 'Filter column'), sel_([['', '(no filter)'], ['has', 'contains'], ['not', 'does not contain'], ['=', 'is'], ['!=', 'is not'], ['>', 'is more than'], ['<', 'is less than'], ['empty', 'is empty'], ['full', 'is not empty']], filter.op, (v) => { filter.op = v; page = 0; draw(); }, 'Filter'), fv), body);
     if (focus) { const el = box.querySelector(`[data-keep="${focus}"]`); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
   }

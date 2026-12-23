@@ -1,5 +1,5 @@
 // Photo Editor: light and colour, filters, crop, straighten, perspective, and layers on top.
-import { base, btn, canvas, clone, crop, encode, h, loadImage, save, scaled, size, toast } from '../lib.js';
+import { base, btn, canvas, clone, crop, encode, h, handOn, loadImage, save, scaled, size, toast } from '../lib.js';
 import { accepts, dropZone, onPaste } from '../form.js';
 import { IMG } from '../registry.js';
 import { FILTERS, adjust, flip, preset, turn } from '../fx.js';
@@ -102,11 +102,11 @@ export function photoEditor(root, { files = [] }) {
     const q = slider('Quality', quality, 1, 100, 1, (v) => { quality = v; }); q.hidden = true;
     const render = () => { const [l, t, r, d] = edge(s), c = canvas(s.src.width + l + r, s.src.height + t + d), g = c.getContext('2d'); g.translate(l, t); framePaint(g, develop(straighten(s.src, s.angle), s), s); b.paint(g); return c; };
     const busy = async (el, f) => { el.disabled = true; info.textContent = 'Working…'; await new Promise((ok) => setTimeout(ok, 30)); try { err.hidden = true; await f(); } catch (e) { info.textContent = ''; problem(e); } el.disabled = false; };
-    const saveBtn = btn('Save', () => busy(saveBtn, async () => { const c = render(), f = await encode(c, fmt.querySelector('select').value, quality, `${name}-edited`); save(f); info.textContent = `${c.width} × ${c.height}, ${size(f.size)}`; }), { class: 'btn main' });
+    const done = (label, then, cls) => { const el = btn(label, () => busy(el, async () => { const c = render(), f = await encode(c, fmt.querySelector('select').value, quality, `${name}-edited`); then(f); info.textContent = `${c.width} × ${c.height}, ${size(f.size)}`; }), { class: cls }); return el; };
     const copyBtn = btn('Copy', () => busy(copyBtn, async () => { const f = await encode(render(), 'png', 100, name); await navigator.clipboard.write([new ClipboardItem({ 'image/png': f })]); info.textContent = ''; toast('Copied'); }));
     page.append(
       h('div', { class: 'bar' }, things, h('span', { class: 'sep' }), btn('Undo', () => hist.undo(), S), btn('Redo', () => hist.redo(), S), h('span', { class: 'sep' }), b.zoomBar(), h('span', { class: 'sep' }), btn('Start again', () => { s = { ...fresh(c) }; b.list = s.list; b.sel = null; stopGuide(); b.sync(); b.draw(); commit(); panel(); }, S), btn('Other picture', () => { b = null; page.replaceChildren(); root.insertBefore(drop, page); }, S)),
-      h('div', { class: 'split' }, b.el, h('div', { class: 'side' }, tabs, pane, h('hr', { style: { width: '100%', border: 0, borderTop: '1px solid var(--soft)' } }), fmt, q, h('div', { class: 'copyrow' }, saveBtn, copyBtn), info)));
+      h('div', { class: 'split' }, b.el, h('div', { class: 'side' }, tabs, pane, h('hr', { style: { width: '100%', border: 0, borderTop: '1px solid var(--soft)' } }), fmt, q, h('div', { class: 'copyrow' }, done('Save', save, 'btn main'), copyBtn, done('Use in…', handOn, 'btn')), info)));
     keys(page, { undo: () => hist.undo(), redo: () => hist.redo() }, b);
     panel(); b.draw();
   }

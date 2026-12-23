@@ -1,5 +1,5 @@
 // Draws any tool from its definition: fields on one side, live result on the other.
-import { btn, clamp, clock, copy, ext, file as makeFile, h, num, openPdf, pageList, renderPage, save, size, UserError, zip } from './lib.js';
+import { btn, clamp, clock, copy, ext, file as makeFile, h, num, openPdf, pageList, renderPage, save, size, textBar, useBtn, UserError, zip } from './lib.js';
 
 export function accepts(accept, f) {
   return accept.split(',').some((a) => {
@@ -19,7 +19,7 @@ const field = (def, control, extra) => {
   control.id = id;
   return h('div', { class: 'field' }, h('label', { htmlFor: id }, def.label), control, extra, def.hint && h('small', {}, def.hint));
 };
-const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString(); };
+export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString(); };
 
 const makers = {
   text: (d, on) => { const i = h('input', { type: 'text', placeholder: d.ex, spellcheck: false, value: d.def ?? '', oninput: on }); return { el: field(d, i), get: () => i.value || d.ex, set: (v) => { i.value = v; }, example: () => !i.value && d.ex }; },
@@ -282,7 +282,10 @@ function urlFor(host, f) {
   urls.get(host).push(u);
   return u;
 }
+
 export function clearResult(host) {
+  // A player that is still loading would go on asking for its file after the address is gone.
+  host.querySelectorAll('video, audio').forEach((v) => { v.removeAttribute('src'); v.load(); });
   (urls.get(host) ?? []).forEach((u) => URL.revokeObjectURL(u));
   urls.delete(host);
   host.replaceChildren();
@@ -303,7 +306,7 @@ function fileCard(host, f) {
   }
   const info = h('small', {}, f.info ? `${size(f.size)} · ${f.info}` : size(f.size));
   return h('div', { class: 'file' }, view.childElementCount || t === 'application/pdf' ? view : null,
-    h('div', { class: 'meta' }, h('div', {}, f.name, info), btn('Save', () => save(f), { class: 'btn main small', 'aria-label': `Save ${f.name}` })));
+    h('div', { class: 'meta' }, h('div', {}, f.name, info), h('span', { class: 'copyrow' }, useBtn(() => [f]), btn('Save', () => save(f), { class: 'btn main small', 'aria-label': `Save ${f.name}` }))));
 }
 const cell = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? num(v) : typeof v === 'object' ? JSON.stringify(v) : String(v));
 export function table(list, { wrap, limit = 500, name = 'table' } = {}) {
@@ -317,7 +320,7 @@ export function table(list, { wrap, limit = 500, name = 'table' } = {}) {
 }
 const textBlock = (value, name = 'result.txt', isBig) => h('div', { class: 'field' },
   h('pre', { class: `text-out${isBig ? ' big' : ''}`, tabIndex: 0 }, value.length > 400_000 ? `${value.slice(0, 400_000)}\n… (cut here on screen; Copy and Save give you all of it)` : value),
-  h('div', { class: 'copyrow' }, btn('Copy', () => copy(value), { class: 'btn main small' }), btn('Save', () => save(makeFile(value, name)), { class: 'btn small' })));
+  textBar(value, name));
 
 export function show(host, r) {
   if (r === null || r === undefined) return;
@@ -333,7 +336,7 @@ export function show(host, r) {
   else if (Array.isArray(r)) {
     if (!r.length) host.append(h('div', { class: 'empty' }, 'Nothing found.'));
     else if (r[0] instanceof File) {
-      if (r.length > 1) host.append(h('div', { class: 'copyrow' }, btn(`Save all ${r.length} as ZIP`, async () => save(await zip(r, 'BaiserKit.zip')), { class: 'btn main' })));
+      if (r.length > 1) host.append(h('div', { class: 'copyrow' }, btn(`Save all ${r.length} as ZIP`, async () => save(await zip(r, 'BaiserKit.zip')), { class: 'btn main' }), useBtn(() => r, `Use all ${r.length} in…`, 'btn')));
       host.append(h('div', { class: r.length === 1 ? 'files one' : 'files' }, r.slice(0, 200).map((f) => fileCard(host, f))));
       if (r.length > 200) host.append(h('small', { class: 'muted' }, `Showing 200 of ${r.length} files. The ZIP has all of them.`));
     } else if (typeof r[0] === 'object') host.append(table(r));
@@ -345,7 +348,19 @@ export function show(host, r) {
 }
 
 /* ---------- the tool page ---------- */
-export function mountForm(tool, root, { files = [], text: initial } = {}) {
+// What keeps a tool from running, also for the command line: a sentence about a value, or true when a file is missing.
+export function unfilled(tool, v) {
+  for (const [k, d] of Object.entries(tool.fields)) {
+    if (d.when && !d.when(v)) continue;
+    if (d.t === 'num') {
+      if (Number.isNaN(v[k])) { if (!d.optional) return `Fill in "${d.label}".`; } else if (v[k] < d.min) return `"${d.label}" has to be at least ${d.min}.`; else if (v[k] > d.max) return `"${d.label}" can be ${d.max} at most.`;
+    } else if (['date', 'time', 'stamp'].includes(d.t) && !v[k] && !d.optional) return `Choose "${d.label}".`;
+  }
+  return null;
+}
+export const missing = (tool, v) => Object.entries(tool.fields).some(([k, d]) => FILE_TYPES.has(d.t) && !d.optional && (d.t === 'file' ? !v[k] : v[k].length < (d.min ?? 1)));
+
+export function mountForm(tool, root, { files = [] } = {}) {
   const host = h('div', { class: 'out', style: { minHeight: 0 } });
   const tag = h('span', { class: 'tag', hidden: true }, 'EXAMPLE');
   const out = h('section', { class: 'panel out', 'aria-label': 'Result' }, h('div', { class: 'out-head' }, h('span', { class: 'kicker' }, 'RESULT'), tag), host);
@@ -368,16 +383,6 @@ export function mountForm(tool, root, { files = [], text: initial } = {}) {
 
   // Generators run at once and the button makes another. Slow work and work on files waits for the button.
   const waits = tool.go && (wantsFile || tool.slow);
-  const unfilled = (v) => {
-    for (const [k, d] of Object.entries(tool.fields)) {
-      if (d.when && !d.when(v)) continue;
-      if (d.t === 'num') {
-        if (Number.isNaN(v[k])) { if (!d.optional) return `Fill in "${d.label}".`; } else if (v[k] < d.min) return `"${d.label}" has to be at least ${d.min}.`; else if (v[k] > d.max) return `"${d.label}" can be ${d.max} at most.`;
-      } else if (['date', 'time', 'stamp'].includes(d.t) && !v[k] && !d.optional) return `Choose "${d.label}".`;
-    }
-    return null;
-  };
-  const missing = (v) => Object.entries(tool.fields).some(([k, d]) => FILE_TYPES.has(d.t) && !d.optional && (d.t === 'file' ? !v[k] : v[k].length < (d.min ?? 1)));
   const idle = (msg) => { clearResult(host); host.append(h('div', { class: 'empty' }, msg)); };
 
   async function prepare() {
@@ -396,8 +401,8 @@ export function mountForm(tool, root, { files = [], text: initial } = {}) {
     ctl = new AbortController();
     if (!(await prepare()) || mine !== run) return;
     const v = values();
-    if (missing(v)) { const d = Object.values(tool.fields).find((x) => FILE_TYPES.has(x.t) && !x.optional); idle(d.min > 1 ? `Add at least ${d.min} files to start.` : 'Add a file to start.'); tag.hidden = true; return; }
-    const gap = unfilled(v);
+    if (missing(tool, v)) { const d = Object.values(tool.fields).find((x) => FILE_TYPES.has(x.t) && !x.optional); idle(d.min > 1 ? `Add at least ${d.min} files to start.` : 'Add a file to start.'); tag.hidden = true; return; }
+    const gap = unfilled(tool, v);
     if (gap) { idle(gap); tag.hidden = true; return; }
     const bar = h('progress', { max: 1 }), msg = h('span', {}, 'Working…');
     const busyTimer = setTimeout(() => { if (mine === run) { clearResult(host); host.append(h('div', { class: 'busy' }, msg, bar, waits && h('div', {}, btn('Cancel', () => { run++; ctl.abort(); idle('Cancelled.'); })))); } }, 150);
@@ -411,7 +416,7 @@ export function mountForm(tool, root, { files = [], text: initial } = {}) {
   }
   function changed() {
     clearTimeout(timer);
-    timer = setTimeout(async () => { if (waits) { if (await prepare()) { run++; idle(missing(values()) ? 'Add a file to start.' : `Press "${tool.go}" when you're ready.`); } } else go(); }, wantsFile ? 220 : 90);
+    timer = setTimeout(async () => { if (waits) { if (await prepare()) { run++; idle(missing(tool, values()) ? 'Add a file to start.' : `Press "${tool.go}" when you're ready.`); } } else go(); }, wantsFile ? 220 : 90);
   }
   root.append(h('div', { class: `tool ${tool.layout ?? ''}` }, form, out));
 
@@ -428,7 +433,7 @@ export function mountForm(tool, root, { files = [], text: initial } = {}) {
     if (left.length) Object.values(fields).find((f) => f.load)?.load(left[0]);
   };
   const unpaste = onPaste(take);
-  if (initial) Object.values(fields).find((f) => f.set && f.example)?.set(initial);
+
   if (files.length) take(files);
   changed();
   return () => { run++; ctl?.abort(); clearTimeout(timer); unpaste(); clearResult(host); };

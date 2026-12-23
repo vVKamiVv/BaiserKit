@@ -1,6 +1,6 @@
 // PDF work shared by the PDF tools and PDF Editor, on top of pdf-lib (changing) and pdf.js (drawing and reading).
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFObjectCopier, PDFPage, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream, PDFString, StandardFonts, concatTransformationMatrix, decodePDFRawStream, degrees, drawObject, popGraphicsState, pushGraphicsState, rgb } from 'pdf-lib';
-import { canvas, clamp, openPdf, pageList, range, renderPage, rgb as rgbOf, savePdf, sum } from './lib.js';
+import { blobOf, canvas, clamp, openPdf, pageList, range, renderPage, rgb as rgbOf, savePdf, sum } from './lib.js';
 
 export { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRef, PDFStream, degrees };
 const N = (s) => PDFName.of(s);
@@ -132,7 +132,6 @@ export function writer(doc) {
     return { width: m.width / k, draw: (page, x, y, { opacity = 1, angle = 0 } = {}) => page.drawImage(pic, { x: x + (down / k) * Math.sin(a(angle)), y: y - (down / k) * Math.cos(a(angle)), width: c.width / k, height: c.height / k, opacity, rotate: degrees(angle) }) };
   };
 }
-const blobOf = (c, type, q) => new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('The picture is too large.'))), type, q));
 export async function picture(doc, c, jpeg = 0) { const b = new Uint8Array(await (await blobOf(c, jpeg ? 'image/jpeg' : 'image/png', jpeg || undefined)).arrayBuffer()); return jpeg ? doc.embedJpg(b) : doc.embedPng(b); }
 // A page of its own that is only a picture.
 export async function picturePage(doc, c, w, h, index, jpeg = 0.9) { const p = index === undefined ? doc.addPage([w, h]) : doc.insertPage(index, [w, h]); p.drawImage(await picture(doc, c, jpeg), { x: 0, y: 0, width: w, height: h }); return p; }

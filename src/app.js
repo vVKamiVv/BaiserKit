@@ -2,6 +2,7 @@ import { catOf, cats, tools } from './registry.js';
 import { h, store } from './lib.js';
 import { accepts, dropped, dropZone, mountForm } from './form.js';
 import './tools/images.js';
+import './tools/frames.js';
 import './tools/pdf.js';
 import './tools/data.js';
 import './tools/developer.js';
@@ -55,12 +56,17 @@ function drawRail() {
 }
 
 let pending = [];
-// Tools whose first file field takes every dropped file, popular ones first.
-function toolsFor(files) {
-  const fits = all.filter((t) => { const a = t.accept ?? Object.values(t.fields ?? {}).find((d) => d.t === 'file' || d.t === 'files')?.accept; return a && a !== '*' && files.every((f) => accepts(a, f)); });
-  const rank = (t) => { const i = START.indexOf(t.id); return i < 0 ? 99 : i; };
-  const generic = all.filter((t) => ['file-inspector', 'zip-create', 'file-hash', 'encrypt-file'].includes(t.id));
-  return [...fits.sort((a, b) => rank(a) - rank(b)).slice(0, 23), ...generic];
+// Tools that can take all of these files, popular ones first. A single text also fits every text box.
+export function toolsFor(files, limit = 23) {
+  const words = files.length === 1 && /^text\/|json|xml|javascript|sql/.test(files[0].type), rank = new Map();
+  for (const t of all) {
+    const list = Object.values(t.fields ?? {}), slots = list.filter((d) => d.t === 'file' || d.t === 'files'), a = t.accept ?? slots[0]?.accept, room = t.mount || slots.some((d) => d.t === 'files') || slots.length >= files.length;
+    const box = words && list.find((d) => d.t === 'area' && (!d.accept || accepts(d.accept, files[0]))), i = START.indexOf(t.id);
+    if (a && a !== '*' && room && files.every((f) => accepts(a, f))) rank.set(t, i < 0 ? 99 : i);
+    else if (box) rank.set(t, box.accept ? 100 : 101);
+  }
+  const generic = byId(['file-inspector', 'zip-create', 'file-hash', 'encrypt-file']);
+  return [...new Set([...[...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y)).slice(0, limit), ...generic])];
 }
 function offer(files) {
   if (!files.length) return;
@@ -130,11 +136,11 @@ document.querySelector('.skip-link').onclick = (e) => { e.preventDefault(); main
 
 /* ---------- search ---------- */
 const dlg = $('search'), input = $('search-input'), listEl = $('search-list');
-let hits = [], at = 0;
-export function find(q) {
+let hits = [], at = 0, handed = null;
+export function find(q, list = all) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return byId([...new Set([...recent(), ...START])]).slice(0, 12);
-  return all.map((t) => {
+  if (!words.length) return list === all ? byId([...new Set([...recent(), ...START])]).slice(0, 12) : list;
+  return list.map((t) => {
     const name = t.name.toLowerCase(), rest = `${t.id} ${t.desc} ${t.tags ?? ''} ${t.cat}`.toLowerCase();
     let score = 0;
     for (const w of words) {
@@ -153,15 +159,27 @@ function drawHits() {
   input.setAttribute('aria-activedescendant', hits.length ? `hit${at}` : '');
   listEl.children[at]?.scrollIntoView({ block: 'nearest' });
 }
-function open(t) { dlg.close(); location.hash = `#/${t.id}`; }
-function openSearch() { if (dlg.open) return; input.value = ''; hits = find(''); at = 0; drawHits(); dlg.showModal(); }
-input.oninput = () => { hits = find(input.value); at = 0; drawHits(); };
+function open(t) {
+  dlg.close();
+  if (handed) pending = handed.files;
+  if (location.hash === `#/${t.id}`) route(); else location.hash = `#/${t.id}`;
+}
+// With files, only tools that can take them are listed, and the chosen one starts with them.
+function openSearch(files) {
+  if (dlg.open) return;
+  handed = files && { files, list: toolsFor(files, Infinity) };
+  input.value = ''; input.placeholder = !files ? 'What do you need to do?' : files.length === 1 ? `Use ${files[0].name} in…` : `Use these ${files.length} files in…`;
+  search(); dlg.showModal();
+}
+function search() { hits = find(input.value, handed?.list); at = 0; drawHits(); }
+input.oninput = search;
+addEventListener('use', (e) => openSearch(e.detail));
 input.onkeydown = (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % (hits.length || 1); drawHits(); }
   if (e.key === 'Enter' && hits[at]) { e.preventDefault(); open(hits[at]); }
 };
 dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
-$('search-open').onclick = openSearch;
+$('search-open').onclick = () => openSearch();
 $('search-open').firstChild.textContent = `Search ${all.length} tools `;
 addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); } });
 

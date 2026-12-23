@@ -7,10 +7,15 @@ const { promisify } = require('node:util');
 const { brotliDecompress } = require('node:zlib');
 
 const SMOKE = !app.isPackaged && process.argv.includes('--smoke');
+// Everything after "--" is a command for cli.js. Chromium itself reads no switches there.
+const CLI = !SMOKE && process.argv.includes('--') ? process.argv.slice(process.argv.indexOf('--') + 1) : null;
 const SRC = path.join(__dirname, 'src');
 const LIB = path.join(__dirname, 'node_modules');
 // The test must not touch the user's favourites and drafts.
 if (SMOKE) app.setPath('userData', path.join(app.getPath('temp'), 'baiserkit-test'));
+// Commands may run side by side, and next to an open window, so each has a folder of its own.
+if (CLI) app.setPath('userData', path.join(app.getPath('temp'), `baiserkit-cli-${process.pid}`));
+if (CLI) app.commandLine.appendSwitch('log-level', '3'); // Chromium's own remarks do not belong in the error output
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -113,7 +118,7 @@ ipcMain.handle('titlebar', fromKit((color, symbolColor) => win.setTitleBarOverla
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 820, minHeight: 560,
-    show: !SMOKE,
+    show: !SMOKE && !CLI,
     backgroundColor: '#080a12',
     icon: path.join(SRC, 'icon.png'),
     titleBarStyle: 'hidden',
@@ -134,7 +139,7 @@ function createWindow() {
   win.loadURL('app://kit/');
 }
 
-if (!SMOKE && !app.requestSingleInstanceLock()) app.quit();
+if (!SMOKE && !CLI && !app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { if (win.isMinimized()) win.restore(); win.focus(); });
 
 app.whenReady().then(() => {
@@ -148,5 +153,6 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   createWindow();
   if (SMOKE) require('./test/smoke.js')(win);
+  if (CLI) require('./cli.js')(win, CLI);
 });
 app.on('window-all-closed', () => app.quit());
