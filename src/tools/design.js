@@ -1,6 +1,6 @@
 // Colour, CSS, type and SVG tools. Imported by app.js.
 import { area, check, code, color, group, note, numb, one, parts, pick, rows, slide, stage, text } from '../registry.js';
-import { b64, base, bytesOf, canvas, clean, deutf8, encode, esc, fail, file, h, loadImage, num, range, rgb, sig, size, svgFile, toHex, UserError, utf8 } from '../lib.js';
+import { b64, base, bytesOf, canvas, deutf8, encode, esc, fail, file, h, inflate, inWorker, loadImage, num, range, rgb, sig, size, svgFile, svgText, toHex, UserError, utf8 } from '../lib.js';
 import { cmyk, contrast, CVD, fromHsl, fromOklch, hsl, hsv, inkOn, oklch, parseColor, seenAs, swatches } from '../color.js';
 import { codeView, cssPreview } from '../views.js';
 import { clampCss } from './developer.js';
@@ -94,13 +94,31 @@ T('dpi-calculator', 'DPI Calculator', 'How big an image prints, and how many pix
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">\n  <!-- a star -->\n  <g id="layer1">\n    <path fill="#d92b6b" d="M60.000 0 L74.400 45.600 L120 60 L74.400 74.400 L60 120 L45.600 74.400 L0 60 L45.600 45.600 Z"/>\n  </g>\n</svg>';
 const svgIn = area('SVG code', SVG, { accept: '.svg', rows: 12 });
 const svgDoc = (s) => { const d = new DOMParser().parseFromString(s, 'image/svg+xml'), e = d.querySelector('parsererror'); if (e || d.documentElement.nodeName !== 'svg') fail('This is not a valid SVG.'); return d; };
-export const optimize = async (s, o = {}) => { svgDoc(s); const { optimize: run } = await import('svgo'); return run(s, { multipass: true, floatPrecision: o.p ?? 3, js2svg: { pretty: !!o.pretty, indent: 2 }, plugins: ['preset-default', ...(o.dims ? ['removeDimensions'] : []), ...(o.safe ? ['removeScripts'] : [])] }).data; };
-const shown = async (s) => { const el = h('div'); el.innerHTML = await clean(s); return stage(el.firstElementChild ?? el); };
-T('svg-optimizer', 'SVG Optimizer', 'Make an SVG smaller without changing how it looks', { s: svgIn, p: slide('Digits after the point', 3, 0, 6), dims: check('Remove width and height, keep the viewBox'), safe: check('Remove scripts', true), pretty: check('Keep line breaks') }, async (v) => { const r = await optimize(v.s, v), a = utf8(v.s).length, b = utf8(r).length; return parts(await shown(r), code(r, 'image.svg'), `${size(a)} → ${size(b)}, ${num((1 - b / a) * 100, 1)}% smaller`); }, 'minify compress');
-T('svg-inspector', 'SVG Inspector', 'What is inside an SVG: size, shapes, colours, scripts', { s: svgIn }, async (v) => { const d = svgDoc(v.s), all = [d.documentElement, ...d.documentElement.querySelectorAll('*')], c = new Map(), col = new Set(); all.forEach((e) => { c.set(e.localName, (c.get(e.localName) ?? 0) + 1); for (const a of ['fill', 'stroke', 'stop-color', 'color', 'flood-color']) { const x = e.getAttribute(a) ?? e.style?.getPropertyValue(a); if (x && !/^(none|url|inherit|currentcolor|context)/i.test(x)) col.add(x); } }); const at = (k) => d.documentElement.getAttribute(k) ?? '–', risky = all.filter((e) => e.localName === 'script' || [...e.attributes].some((a) => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value))).length, out = all.filter((e) => [...e.attributes].some((a) => /^(xlink:)?href$/.test(a.name) && /^https?:/i.test(a.value))).length; return parts(await shown(v.s), { Size: size(utf8(v.s).length), Width: at('width'), Height: at('height'), ViewBox: at('viewBox'), Elements: num(all.length), Pictures: num(c.get('image') ?? 0), 'Named parts (id)': num(all.filter((e) => e.id).length), Scripts: risky ? `${risky} found. Be careful with this file.` : 'none', 'Links to the internet': out || 'none' }, rows([...c].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ Element: k, Count: n }))), col.size ? swatches([...col].filter((x) => CSS.supports('color', x)), '56px') : null); }, 'analyze');
-T('svg-tools', 'SVG Tools', 'SVG to PNG, CSS, a data link, or a React component', { s: svgIn, to: pick('To', [['png', 'PNG picture'], ['css', 'CSS background'], ['uri', 'Data link'], ['jsx', 'React component'], ['sprite', 'Symbol for a sprite']]), w: numb('PNG width', 1024, { min: 1, max: 16384, step: 1, when: (v) => v.to === 'png' }), c: check('One colour, set by the text colour', false, { when: (v) => v.to !== 'png' }) }, async (v) => {
+// Everything in an SVG that can start a script when a browser opens it: script elements, event attributes, links, also those that an animation sets, parts of web pages, and stylesheets that rewrite the file.
+const PLAIN = new Set('a b big blockquote body br code div em font h1 h2 h3 h4 h5 h6 hr i li ol p pre s small span strong sub sup table tbody td tfoot th thead tr u ul'.split(' '));
+function active(doc) {
+  const out = [...doc.childNodes].filter((n) => n.nodeType === Node.PROCESSING_INSTRUCTION_NODE).map((el) => ({ el }));
+  for (const el of doc.querySelectorAll('*')) {
+    const name = el.localName.toLowerCase();
+    if (/^(script|handler|listener)$/.test(name) || (el.namespaceURI === 'http://www.w3.org/1999/xhtml' && !PLAIN.has(name)) || /^on/i.test(el.getAttribute('attributeName')?.trim() ?? '')) out.push({ el });
+    else for (const a of el.attributes) if (/^on/i.test(a.localName) || a.value.split(';').some((x) => /^(javascript:|vbscript:|data:text\/)/i.test(x.replace(/[\0- ]+/g, '')))) out.push({ el, a });
+  }
+  return out;
+}
+export async function optimize(s, o = {}, signal) {
+  svgDoc(s);
+  const r = await inWorker('/svgo-worker.js', { s, o: { multipass: true, floatPrecision: o.p ?? 3, js2svg: { pretty: !!o.pretty, indent: 2 }, plugins: ['preset-default', ...(o.dims ? ['removeDimensions'] : []), ...(o.safe ? ['removeScripts'] : [])] } }, { signal, limit: 60000, late: 'This SVG takes longer than a minute, so it was stopped.' });
+  if (!r || !o.safe) return r && r.value;
+  const doc = svgDoc(r.value), bad = active(doc); for (const { el, a } of bad) if (a) el.removeAttributeNode(a); else el.remove();
+  return bad.length ? new XMLSerializer().serializeToString(doc) : r.value;
+}
+// As a picture, an SVG can neither run scripts nor restyle the app.
+const shown = (s) => stage(h('img', { src: `data:image/svg+xml,${encodeURIComponent(svgText(s))}`, alt: 'The SVG', style: { maxWidth: '100%' } }));
+T('svg-optimizer', 'SVG Optimizer', 'Make an SVG smaller without changing how it looks', { s: svgIn, p: slide('Digits after the point', 3, 0, 6), dims: check('Remove width and height, keep the viewBox'), safe: check('Remove scripts', true), pretty: check('Keep line breaks') }, async (v, ctx) => { const r = await optimize(v.s, v, ctx.signal); if (r === null) return null; const a = utf8(v.s).length, b = utf8(r).length; return parts(shown(r), code(r, 'image.svg'), `${size(a)} → ${size(b)}, ${num((1 - b / a) * 100, 1)}% smaller`); }, 'minify compress');
+T('svg-inspector', 'SVG Inspector', 'What is inside an SVG: size, shapes, colours, scripts', { s: svgIn }, async (v) => { const d = svgDoc(v.s), all = [d.documentElement, ...d.documentElement.querySelectorAll('*')], c = new Map(), col = new Set(); all.forEach((e) => { c.set(e.localName, (c.get(e.localName) ?? 0) + 1); for (const a of ['fill', 'stroke', 'stop-color', 'color', 'flood-color']) { const x = e.getAttribute(a) ?? e.style?.getPropertyValue(a); if (x && !/^(none|url|inherit|currentcolor|context)/i.test(x)) col.add(x); } }); const at = (k) => d.documentElement.getAttribute(k) ?? '–', risky = active(d).length, out = all.filter((e) => [...e.attributes].some((a) => /^(xlink:)?href$/.test(a.name) && /^https?:/i.test(a.value))).length; return parts(shown(v.s), { Size: size(utf8(v.s).length), Width: at('width'), Height: at('height'), ViewBox: at('viewBox'), Elements: num(all.length), Pictures: num(c.get('image') ?? 0), 'Named parts (id)': num(all.filter((e) => e.id).length), Scripts: risky ? `${risky} found. Be careful with this file.` : 'none', 'Links to the internet': out || 'none' }, rows([...c].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ Element: k, Count: n }))), col.size ? swatches([...col].filter((x) => CSS.supports('color', x)), '56px') : null); }, 'analyze');
+T('svg-tools', 'SVG Tools', 'SVG to PNG, CSS, a data link, or a React component', { s: svgIn, to: pick('To', [['png', 'PNG picture'], ['css', 'CSS background'], ['uri', 'Data link'], ['jsx', 'React component'], ['sprite', 'Symbol for a sprite']]), w: numb('PNG width', 1024, { min: 1, max: 16384, step: 1, when: (v) => v.to === 'png' }), c: check('One colour, set by the text colour', false, { when: (v) => v.to !== 'png' }) }, async (v, ctx) => {
   if (v.to === 'png') return encode(await loadImage(svgFile(v.s, 'image.svg'), v.w), 'png', 100, 'image');
-  let s = await optimize(v.s, { safe: true }); if (v.c) s = s.replace(/(fill|stroke)="(?!none|url)[^"]*"/g, '$1="currentColor"');
+  let s = await optimize(v.s, { safe: true }, ctx.signal); if (s === null) return null; if (v.c) s = s.replace(/(fill|stroke)="(?!none|url)[^"]*"/g, '$1="currentColor"');
   const uri = `data:image/svg+xml,${s.replace(/"/g, "'").replace(/[%#<>{}|\\^`]/g, encodeURIComponent)}`;
   if (v.to === 'css') return code(`background: url("${uri}") center / contain no-repeat;`, 'icon.css');
   if (v.to === 'uri') return parts(code(uri), code(`data:image/svg+xml;base64,${b64(utf8(s))}`));
@@ -112,14 +130,10 @@ T('svg-tools', 'SVG Tools', 'SVG to PNG, CSS, a data link, or a React component'
 /* ---------- font files ---------- */
 const W2 = 'cmap head hhea hmtx maxp name OS/2 post cvt  fpgm glyf loca prep CFF  VORG EBDT EBLC gasp hdmx kern LTSH PCLT VDMX vhea vmtx BASE GDEF GPOS GSUB EBSC JSTF MATH CBDT CBLC COLR CPAL SVG  sbix acnt avar bdat bloc bsln cvar fdsc feat fmtx fvar gvar hsty just lcar mort morx opbd prop trak Zapf Silf Glat Gloc Feat Sill'.match(/.{4} ?/g).map((x) => x.slice(0, 4));
 const DAMAGED = 'This font file is damaged or cut off.';
-// Unpacks exactly as many bytes as the file promises.
-async function inflate(b, max) {
-  const out = new Uint8Array(max), r = new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate')).getReader(); let n = 0;
-  for (;;) { const { done, value } = await r.read(); if (done) return n === max ? out : fail(DAMAGED); if (n + value.length > max) { r.cancel(); fail(DAMAGED); } out.set(value, n); n += value.length; }
-}
+
 async function fontTables(b) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (o) => String.fromCharCode(...b.subarray(o, o + 4)), sign = tag(0), out = {};
-  if (sign === 'wOFF') { let total = 0; for (let i = 0, n = v.getUint16(12); i < n; i++) { const o = 44 + i * 20, at = v.getUint32(o + 4), c = v.getUint32(o + 8), len = v.getUint32(o + 12), d = b.subarray(at, at + c); if ((total += len) > 2 ** 27) fail(DAMAGED); out[tag(o)] = c < len ? await inflate(d, len) : d; } return { kind: 'WOFF', out }; }
+  if (sign === 'wOFF') { let total = 0; for (let i = 0, n = v.getUint16(12); i < n; i++) { const o = 44 + i * 20, at = v.getUint32(o + 4), c = v.getUint32(o + 8), len = v.getUint32(o + 12), d = b.subarray(at, at + c); if ((total += len) > 2 ** 27) fail(DAMAGED); out[tag(o)] = c < len ? await inflate(d, len, 'deflate', DAMAGED) : d; } return { kind: 'WOFF', out }; }
   if (sign === 'wOF2') {
     let i = 48; const b128 = () => { let x = 0; for (let k = 0; k < 5; k++) { const c = b[i++]; x = x * 128 + (c & 127); if (!(c & 128)) break; } return x; }, dir = [];
     for (let k = 0, n = v.getUint16(12); k < n; k++) { const f = b[i++]; let t = W2[f & 63]; if ((f & 63) === 63) { t = tag(i); i += 4; } const orig = b128(), ver = f >> 6, moved = t === 'glyf' || t === 'loca' ? ver !== 3 : ver !== 0; dir.push([t, moved ? b128() : orig]); }

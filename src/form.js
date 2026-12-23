@@ -82,7 +82,9 @@ export async function dropped(dt) {
   const entries = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
   if (!entries.some((e) => e.isDirectory)) return [...dt.files];
   const out = [];
-  const walk = async (entry) => {
+  let lost = 0;
+  const walk = async (entry) => { try { await into(entry); } catch { lost++; } };
+  const into = async (entry) => {
     if (entry.isFile) {
       const f = await new Promise((ok, no) => entry.file(ok, no));
       f.path = entry.fullPath.slice(1);
@@ -97,6 +99,7 @@ export async function dropped(dt) {
     }
   };
   for (const e of entries) await walk(e);
+  if (lost) toast(`Windows did not let the app read ${num(lost)} of these files and folders. They are left out.`);
   return out;
 }
 
@@ -194,10 +197,9 @@ function rectField(d, on, values) {
     async refresh(v) {
       const key = d.key ? d.key(v) : Object.values(v).flat().find((x) => x instanceof File);
       if (key !== last) {
-        last = key;
-        src = key ? await d.from(v) : null;
-        clip.hidden = !src;
-        wrap.querySelector('canvas')?.remove();
+        last = src = null; clip.hidden = true; wrap.querySelector('canvas')?.remove(); // so a picture that fails leaves nothing of the one before
+        if (key) src = await d.from(v);
+        last = key; clip.hidden = !src;
         if (src) wrap.prepend(src);
         if (!d.multi && src && !boxes.length) boxes = [{ x: 0.1, y: 0.1, w: 0.8, h: 0.8 }];
       }
@@ -226,17 +228,18 @@ function spanField(d, on, values) {
     strip.onpointermove = (ev) => { const t = at(ev); v.from = Math.min(start, t); v.to = Math.max(start, t); draw(); };
     strip.onpointerup = () => { strip.onpointermove = strip.onpointerup = null; if (v.to - v.from < length / 400) { v.from = 0; v.to = length; } if (player) player.currentTime = v.from; draw(); on(); };
   };
+  // Without this a player goes on playing after its page is gone.
+  const cleanup = () => { if (player) { player.pause(); player.removeAttribute('src'); player.load(); player = null; } URL.revokeObjectURL(url); };
   return {
-    el,
+    el, cleanup,
     get: () => ({ ...v }),
     async refresh(all) {
       const f = Object.values(all).find((x) => x instanceof File) ?? null;
       if (f === last) return;
-      last = f; URL.revokeObjectURL(url); el.hidden = !f;
+      last = null; cleanup(); el.hidden = true;
       if (!f) return;
       const r = await d.from(all);
-      if (f !== last) return;
-      length = r.length; v.from = 0; v.to = length; url = URL.createObjectURL(f);
+      last = f; el.hidden = false; length = r.length; v.from = 0; v.to = length; url = URL.createObjectURL(f);
       player = h(f.type.startsWith('video/') ? 'video' : 'audio', { controls: true, src: url });
       host.replaceChildren(player); strip.replaceChildren(...(r.el ? [r.el, mark] : [])); clip.hidden = !r.el; draw();
     },
@@ -244,7 +247,7 @@ function spanField(d, on, values) {
 }
 
 function pagesField(d, on) {
-  let last = null, count = 0;
+  let last = null, count = 0, open = null;
   const input = h('input', { type: 'text', value: d.def, placeholder: d.ph ?? 'All pages, or for example 1-3, 5', oninput: () => { mark(); on(); } });
   const grid = h('div', { class: 'thumbs' });
   const chosen = () => { try { return new Set(input.value.trim() ? pageList(input.value, count) : []); } catch { return new Set(); } };
@@ -260,20 +263,20 @@ function pagesField(d, on) {
     async refresh(v) {
       const f = v[d.of];
       if (f === last) return;
-      last = f; grid.replaceChildren(); count = 0;
+      last = open = null; grid.replaceChildren(); count = 0;
       if (!f) return;
-      const doc = await openPdf(f, v.password);
-      count = doc.numPages;
+      const doc = await openPdf(f, v.password); // without the right password this fails, and is tried again after the next change
+      last = f; open = doc; count = doc.numPages;
       for (let i = 0; i < count; i++) {
         grid.append(h('button', { type: 'button', class: 'thumb', 'aria-pressed': false, 'aria-label': `Page ${i + 1}`, onclick: () => { const s = chosen(); if (s.has(i)) s.delete(i); else s.add(i); input.value = compact(s); mark(); on(); } }, h('span', {}, i + 1)));
       }
       mark();
       (async () => {
-        for (let i = 0; i < count && last === f && grid.isConnected; i++) {
-          const page = await doc.getPage(i + 1);
-          grid.children[i]?.prepend(await renderPage(page, 100 / page.getViewport({ scale: 1 }).width));
-        }
-        doc.loadingTask.destroy();
+        try {
+          for (let i = 0; i < count && open === doc && grid.isConnected; i++) {
+            try { const page = await doc.getPage(i + 1), c = await renderPage(page, 100 / page.getViewport({ scale: 1 }).width); if (open === doc) grid.children[i].prepend(c); } catch { /* a damaged page keeps its number and has no picture */ }
+          }
+        } finally { doc.loadingTask.destroy(); }
       })();
     },
   };
@@ -302,12 +305,13 @@ function fileCard(host, f) {
   else if (t.startsWith('video/')) view.append(h('video', { src: urlFor(host, f), controls: true }));
   else if (t.startsWith('audio/')) view.append(h('audio', { src: urlFor(host, f), controls: true }));
   else if (t === 'application/pdf') {
-    openPdf(f).then(async (doc) => {
-      const page = await doc.getPage(1);
-      view.append(await renderPage(page, 700 / page.getViewport({ scale: 1 }).width));
-      info.textContent += ` · ${doc.numPages} page${doc.numPages === 1 ? '' : 's'}`;
-      doc.loadingTask.destroy();
-    }, () => view.append(h('span', { class: 'muted' }, 'Locked, no preview')));
+    (async () => {
+      let doc;
+      try {
+        doc = await openPdf(f); info.textContent += ` · ${doc.numPages} page${doc.numPages === 1 ? '' : 's'}`;
+        const page = await doc.getPage(1); view.append(await renderPage(page, 700 / page.getViewport({ scale: 1 }).width));
+      } catch { view.append(h('span', { class: 'muted' }, doc ? 'No preview' : 'Locked, no preview')); } finally { doc?.loadingTask.destroy(); }
+    })();
   }
   const info = h('small', {}, f.info ? `${size(f.size)} · ${f.info}` : size(f.size));
   return h('div', { class: 'file' }, view.childElementCount || t === 'application/pdf' ? view : null,
@@ -391,11 +395,15 @@ export function mountForm(tool, root, { files = [] } = {}) {
   const idle = (msg) => { clearResult(host); host.append(h('div', { class: 'empty' }, msg)); };
 
   const example = () => Object.values(fields).some((f) => !f.el.hidden && f.example?.());
-  async function prepare() {
+  // One after another. Otherwise a slow file could overtake the next one, or a tool could start with a field that is still reading its file.
+  let ready = Promise.resolve();
+  const prepare = (mine) => {
     const v = values();
     for (const f of Object.values(fields)) if (f.def.when) f.el.hidden = !f.def.when(v);
-    try { for (const f of Object.values(fields)) await f.refresh?.(values()); return true; } catch (e) { problem(e); return false; }
-  }
+    return ready = ready.then(async () => {
+      try { for (const f of Object.values(fields)) if (mine === run) await f.refresh?.(values()); return mine === run; } catch (e) { if (mine === run) problem(e); return false; }
+    });
+  };
   function problem(e) {
     clearResult(host);
     if (!(e instanceof UserError)) console.error(tool.id, e);
@@ -406,7 +414,7 @@ export function mountForm(tool, root, { files = [] } = {}) {
     clearTimeout(timer); // this run already uses the last change
     ctl?.abort();
     ctl = new AbortController();
-    if (!(await prepare()) || mine !== run) return;
+    if (!(await prepare(mine))) return;
     const v = values();
     const d = lacking(tool, v);
     if (d) { idle(d.min > 1 ? `Add at least ${d.min} files to start.` : 'Add a file to start.'); tag.hidden = true; return; }
@@ -424,7 +432,11 @@ export function mountForm(tool, root, { files = [] } = {}) {
   }
   function changed() {
     clearTimeout(timer);
-    timer = setTimeout(async () => { if (waits) { if (await prepare()) { run++; idle(missing(tool, values()) ? 'Add a file to start.' : `Press "${tool.go}" when you're ready.`); } } else go(); }, wantsFile ? 220 : 90);
+    timer = setTimeout(async () => {
+      if (!waits) { go(); return; }
+      const mine = ++run; ctl?.abort();
+      if (await prepare(mine)) idle(missing(tool, values()) ? 'Add a file to start.' : `Press "${tool.go}" when you're ready.`);
+    }, wantsFile ? 220 : 90);
   }
   root.append(h('div', { class: `tool ${tool.layout ?? ''}` }, form, out));
 
@@ -444,5 +456,5 @@ export function mountForm(tool, root, { files = [] } = {}) {
 
   if (files.length) take(files);
   changed();
-  return () => { run++; ctl?.abort(); clearTimeout(timer); unpaste(); clearResult(host); };
+  return () => { run++; ctl?.abort(); clearTimeout(timer); unpaste(); clearResult(host); ready.then(() => Object.values(fields).forEach((f) => f.cleanup?.())); };
 }

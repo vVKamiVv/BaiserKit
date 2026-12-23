@@ -1,8 +1,8 @@
 // File and ZIP tools. Imported by app.js.
 import { area, check, code, group, many, note, numb, one, parts, pass, pick, rows, text } from '../registry.js';
-import { bad, base, btn, bytesOf, deutf8, ext, fail, file, h, hex, loadImage, num, openPdf, save, size, sum, tick, videoEl, clock, zip } from '../lib.js';
+import { bad, base, btn, bytesOf, deutf8, ext, fail, file, h, hex, inflate, loadImage, num, openPdf, save, size, sum, tick, videoEl, clock, zip } from '../lib.js';
 import { contents, take } from '../archive.js';
-import { hashFile, KINDS, md5, sha } from '../hash.js';
+import { crc32, hashFile, KINDS, md5, sha } from '../hash.js';
 import { at as address, changes } from '../bytes.js';
 import { chart, diffView } from '../views.js';
 import { table } from '../form.js';
@@ -45,25 +45,52 @@ T('file-type-detector', 'File Type Detector', 'What a file really is, whatever i
 /* ---------- ZIP ---------- */
 // A name without the UTF-8 mark is in the code page of the PC that packed it, and the ZIP doesn't say which one.
 // Japanese letters always use bytes from 0x81 to 0x9f somewhere, and those are no letters in Western names.
-function nameReader(unzipSync, b) {
-  const raw = [], read = (code_, o) => (n) => new TextDecoder(code_, o).decode(n);
-  unzipSync(b, { filter: () => false, filenameDecoder: (n) => { raw.push(...n, 10); return ''; } });
-  const all = (code_) => { try { return read(code_, { fatal: true })(new Uint8Array(raw)); } catch { return null; } };
+function nameReader(names) {
+  const raw = new Uint8Array(names.flatMap((n) => [...n, 10])), read = (code_, o) => (n) => new TextDecoder(code_, o).decode(n);
+  const all = (code_) => { try { return read(code_, { fatal: true })(raw); } catch { return null; } };
   if (all('utf-8') !== null) return read('utf-8');
   if (raw.some((x) => x > 0x80 && x < 0xa0) && /[\u3041-\u30fe\u4e00-\u9fff]/.test(all('shift_jis') ?? '')) return read('shift_jis');
+  return (n) => String.fromCharCode(...n);
 }
+// The list of what is inside stands at the end of a ZIP, so only that is read, whatever the size of the file.
 export async function entries(f) {
-  const { unzipSync } = await import('fflate'), l = [], b = await bytesOf(f), v = new DataView(b.buffer);
-  try { l.reader = nameReader(unzipSync, b); unzipSync(b, { filenameDecoder: l.reader, filter: (e) => { l.push({ name: e.name, size: e.originalSize, packed: e.size }); return false; } }); } catch { fail(`"${f.name}" could not be read as a ZIP. It may be damaged or another kind of archive.`); }
-  l.locked = b.length > 30 && v.getUint32(0, true) === 0x04034b50 && (v.getUint16(6, true) & 1) === 1;
-  return l;
+  const read = async (from, to) => new DataView(await f.slice(from, to).arrayBuffer()), long = (v, o) => Number(v.getBigUint64(o, true)), LIST = 0x02014b50;
+  try {
+    const from = Math.max(0, f.size - 65557), tail = await read(from, f.size); let at = tail.byteLength - 22; while (tail.getUint32(at, true) !== 0x06054b50) at--; // ends with a RangeError when there is none
+    let end = from + at, count = tail.getUint16(at + 10, true), len = tail.getUint32(at + 12, true), start = tail.getUint32(at + 16, true);
+    // ZIP64, for more than 4 GB or 65,535 files
+    if (at >= 20 && tail.getUint32(at - 20, true) === 0x07064b50) { end = long(tail, at - 12); const z = await read(end, end + 56); if (z.getUint32(0, true) !== 0x06064b50) throw 0; count = long(z, 32); len = long(z, 40); start = long(z, 48); }
+    let v = await read(start, start + len), skip = 0;
+    // A program that unpacks itself stands in front of its archive, and the places are counted from there.
+    if (count && v.byteLength > 3 && v.getUint32(0, true) !== LIST) { skip = end - len - start; v = await read(start + skip, end); }
+    const l = [], old = [];
+    for (let o = 0; l.length < count; ) {
+      if (v.getUint32(o, true) !== LIST) throw 0;
+      const flags = v.getUint16(o + 8, true), n = v.getUint16(o + 28, true), x = o + 46 + n, xl = v.getUint16(o + 30, true), raw = new Uint8Array(v.buffer, o + 46, n);
+      const e = { name: '', size: v.getUint32(o + 24, true), packed: v.getUint32(o + 20, true), at: v.getUint32(o + 42, true), how: v.getUint16(o + 10, true), crc: v.getUint32(o + 16, true), locked: (flags & 1) === 1 };
+      for (let i = x; i + 4 <= x + xl; i += 4 + v.getUint16(i + 2, true)) if (v.getUint16(i, true) === 1) { let k = i + 4; for (const p of ['size', 'packed', 'at']) if (e[p] === 0xffffffff) { e[p] = long(v, k); k += 8; } }
+      e.at += skip; if (flags & 0x800) e.name = new TextDecoder().decode(raw); else old.push([e, raw]);
+      l.push(e); o = x + xl + v.getUint16(o + 32, true);
+    }
+    const name = nameReader(old.map(([, raw]) => raw)); for (const [e, raw] of old) e.name = name(raw);
+    l.locked = l.some((e) => e.locked);
+    return l;
+  } catch { return fail(`"${f.name}" could not be read as a ZIP. It may be damaged or another kind of archive.`); }
 }
 export async function unpack(f, names) {
-  const { unzipSync } = await import('fflate'), want = names && new Set(names), l = await entries(f);
-  if (l.locked) fail('This ZIP is protected with a password. Open it with the Archive Browser.');
-  const total = sum(l.filter((e) => !want || want.has(e.name)).map((e) => e.size));
+  const want = names && new Set(names), l = (await entries(f)).filter((e) => !e.name.endsWith('/') && (!want || want.has(e.name))), out = [];
+  if (l.some((e) => e.locked)) fail('This ZIP is protected with a password. Open it with the Archive Browser.');
+  const total = sum(l.map((e) => e.size));
   if (total > 2 ** 31) fail(`Unpacked this would be ${size(total)}, which is more than the app can hold at once.`);
-  try { return Object.entries(unzipSync(await bytesOf(f), { filenameDecoder: l.reader, filter: (e) => !e.name.endsWith('/') && (!want || want.has(e.name)) })).map(([n, d]) => { const x = file(d, n.split('/').pop()); x.path = n; return x; }); } catch (e) { return fail(`Unpacking failed: ${e.message}`); }
+  for (const e of l) {
+    const damaged = `"${e.name}" is damaged in this ZIP.${l.length > 1 ? ' The ZIP Browser can save the other files one by one.' : ''}`, v = new DataView(await f.slice(e.at, e.at + 30).arrayBuffer());
+    if (v.byteLength < 30 || v.getUint32(0, true) !== 0x04034b50) fail(damaged);
+    const from = e.at + 30 + v.getUint16(26, true) + v.getUint16(28, true), data = f.slice(from, from + e.packed);
+    const d = e.how === 8 ? await inflate(data, e.size, 'deflate-raw', damaged) : e.how === 0 ? await bytesOf(data) : fail(`"${e.name}" is packed in a way that this tool can't read. Open the ZIP with the Archive Browser.`);
+    if (d.length !== e.size || crc32(d) !== e.crc.toString(16).padStart(8, '0')) fail(damaged);
+    out.push(Object.assign(file(d, e.name.split('/').pop()), { path: e.name }));
+  }
+  return out;
 }
 const browse = async (f) => {
   const l = await entries(f), dirs = l.filter((e) => e.name.endsWith('/')).length, get = (e) => btn('Save', async (ev) => { ev.target.disabled = true; try { save((await unpack(f, [e.name]))[0]); } finally { ev.target.disabled = false; } }, { class: 'btn small', 'aria-label': `Save ${e.name}` });
@@ -139,8 +166,8 @@ T('file-inspector', 'File Inspector', 'Type, size, dates, checksums and first by
 T('file-compare', 'File Compare', 'Are two files the same, and where do they differ', { a: one('First file', '*'), b: one('Second file', '*') }, async (v) => { const [x, y] = [await bytesOf(v.a), await bytesOf(v.b)], n = Math.min(x.length, y.length); let first = -1, count = Math.abs(x.length - y.length); for (let i = 0; i < n; i++) if (x[i] !== y[i]) { count++; if (first < 0) first = i; } if (first < 0 && x.length !== y.length) first = n; if (first < 0) return note(`✓ The two files are the same, all ${num(n)} bytes.`); const [kx, ky] = [await sniff(v.a), await sniff(v.b)], read = kx.text && ky.text && x.length + y.length < 4e6, from = Math.max(0, first - (first % 16) - 16), diff = read ? null : changes(x, y), some = (d, o, len) => `${hex(d.subarray(o, o + Math.min(len, 16))).replace(/..(?=.)/g, '$& ')}${len > 16 ? ' …' : ''}`; return parts({ Result: 'The files differ', ...(diff ? { 'Changed places': `${num(diff.list.length)}${diff.whole ? '' : ' or more'}` } : { 'Different bytes': num(count) }), 'First difference at byte': `${num(first)} (0x${first.toString(16)})`, 'First file': `${size(x.length)}, ${kx.name}`, 'Second file': `${size(y.length)}, ${ky.name}` }, read ? await diffView(deutf8(x), deutf8(y)) : parts(diff.whole ? null : `The files differ in so many places that the search stopped at ${address(diff.list.at(-1).a)}.`, rows(diff.list.map((c) => ({ 'In the first file': address(c.a), Length: num(c.an), 'In the second file': address(c.b), 'Length there': num(c.bn), Change: !c.an ? 'put in' : !c.bn ? 'taken out' : 'changed', Before: some(x, c.a, c.an), After: some(y, c.b, c.bn) })), { limit: 1000 }), code(hexDump(x.subarray(from, from + 64), from), 'first.txt'), code(hexDump(y.subarray(from, from + 64), from), 'second.txt'))); }, 'diff binary');
 T('duplicate-files', 'Duplicate Files', 'Find files with the same contents, whatever they are called', { f: FOLDER }, async (v, ctx) => { const g = new Map(); v.f.filter((f) => f.size).forEach((f) => { if (!g.has(f.size)) g.set(f.size, []); g.get(f.size).push(f); }); const todo = [...g.values()].filter((x) => x.length > 1).flat(), by = new Map(); for (const [i, f] of todo.entries()) { if (ctx.signal.aborted) return null; ctx.progress(i / todo.length, `Reading ${f.name}`); const k = (await hashFile(f, ['SHA-256'], ctx))?.['SHA-256']; if (!k) return null; if (!by.has(k)) by.set(k, []); by.get(k).push(f); } const d = [...by.values()].filter((x) => x.length > 1).sort((a, b) => b[0].size * (b.length - 1) - a[0].size * (a.length - 1)); if (!d.length) return note(`No doubles among ${num(v.f.length)} files.`); return parts({ 'Space the copies take': size(sum(d.map((x) => x[0].size * (x.length - 1)))), 'Files with copies': num(d.length), 'Files looked at': num(v.f.length) }, rows(d.flatMap((x, i) => x.map((f) => ({ Group: i + 1, File: where(f), Size: size(f.size) }))))); }, 'dedupe copies', { go: 'Search' });
 const byType = (l) => { const m = new Map(); l.forEach((f) => { const k = ext(f.name) || '(none)', x = m.get(k) ?? [0, 0]; m.set(k, [x[0] + 1, x[1] + f.size]); }); return [...m].sort((a, b) => b[1][1] - a[1][1]); };
-T('file-size-analyzer', 'File Size Analyzer', 'What takes up the space in a folder', { f: FOLDER }, (v) => { const total = sum(v.f.map((f) => f.size)) || 1, t = byType(v.f), dirs = new Map(); v.f.forEach((f) => { const d = where(f).split('/').slice(0, -1).join('/') || '(top)'; dirs.set(d, (dirs.get(d) ?? 0) + f.size); }); const share = (n) => `${num((n / total) * 100, 1)}%`; return parts({ Total: size(total), Files: num(v.f.length), 'Average file': size(Math.round(total / v.f.length)) }, chart({ kind: 'pie', labels: t.slice(0, 9).map((x) => `.${x[0]}`).concat(t.length > 9 ? ['others'] : []), series: [{ values: t.slice(0, 9).map((x) => x[1][1]).concat(t.length > 9 ? [sum(t.slice(9).map((x) => x[1][1]))] : []) }], h: 300 }), 'Biggest files', rows([...v.f].sort((a, b) => b.size - a.size).slice(0, 50).map((f) => ({ File: where(f), Size: size(f.size), Share: share(f.size) }))), 'Biggest folders', rows([...dirs].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([d, n]) => ({ Folder: d, Size: size(n), Share: share(n) })))); }, 'disk space storage');
-T('folder-inspector', 'Folder Inspector', 'Count, sort and list everything in a folder', { f: FOLDER }, (v) => { const p = v.f.map(where), root = {}, dirs = new Set(); p.forEach((x, i) => { let n = root; const l = x.split('/'); l.slice(0, -1).forEach((d, k) => { dirs.add(l.slice(0, k + 1).join('/')); n = n[`${d}/`] ??= {}; }); n[l.at(-1)] = v.f[i].size; }); const lines = [], walk = (n, pre) => { const e = Object.entries(n).sort(([a, x], [b, y]) => (typeof x === 'number') - (typeof y === 'number') || a.localeCompare(b)); e.forEach(([k, x], i) => { const last = i === e.length - 1; lines.push(`${pre}${last ? '└─ ' : '├─ '}${k}${typeof x === 'number' ? `  (${size(x)})` : ''}`); if (typeof x !== 'number') walk(x, pre + (last ? '   ' : '│  ')); }); }; walk(root, ''); const old = [...v.f].sort((a, b) => a.lastModified - b.lastModified), day = (f) => `${where(f)} (${new Date(f.lastModified).toLocaleDateString()})`; return parts({ Files: num(v.f.length), Folders: num(dirs.size), Size: size(sum(v.f.map((f) => f.size))), 'Empty files': num(v.f.filter((f) => !f.size).length), 'Newest file': day(old.at(-1)), 'Oldest file': day(old[0]), 'Longest path': `${num(Math.max(...p.map((x) => x.length)))} characters` }, rows(byType(v.f).map(([k, [n, b]]) => ({ Type: k, Files: n, Size: size(b) }))), code(lines.join('\n'), 'folder-tree.txt'), code(`path,bytes,changed\n${v.f.map((f) => `"${where(f).replace(/"/g, '""')}",${f.size},${new Date(f.lastModified).toISOString()}`).join('\n')}`, 'folder.csv')); }, 'tree list directory');
+T('file-size-analyzer', 'File Size Analyzer', 'What takes up the space in a folder', { f: FOLDER }, (v) => { const total = sum(v.f.map((f) => f.size)), t = byType(v.f), dirs = new Map(); v.f.forEach((f) => { const d = where(f).split('/').slice(0, -1).join('/') || '(top)'; dirs.set(d, (dirs.get(d) ?? 0) + f.size); }); const share = (n) => `${num((n / (total || 1)) * 100, 1)}%`; return parts({ Total: size(total), Files: num(v.f.length), 'Average file': size(Math.round(total / v.f.length)) }, chart({ kind: 'pie', labels: t.slice(0, 9).map((x) => `.${x[0]}`).concat(t.length > 9 ? ['others'] : []), series: [{ values: t.slice(0, 9).map((x) => x[1][1]).concat(t.length > 9 ? [sum(t.slice(9).map((x) => x[1][1]))] : []) }], h: 300 }), 'Biggest files', rows([...v.f].sort((a, b) => b.size - a.size).slice(0, 50).map((f) => ({ File: where(f), Size: size(f.size), Share: share(f.size) }))), 'Biggest folders', rows([...dirs].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([d, n]) => ({ Folder: d, Size: size(n), Share: share(n) })))); }, 'disk space storage');
+T('folder-inspector', 'Folder Inspector', 'Count, sort and list everything in a folder', { f: FOLDER }, (v) => { const p = v.f.map(where), root = Object.create(null), dirs = new Set(); p.forEach((x, i) => { let n = root; const l = x.split('/'); l.slice(0, -1).forEach((d, k) => { dirs.add(l.slice(0, k + 1).join('/')); n = n[`${d}/`] ??= Object.create(null); }); n[l.at(-1)] = v.f[i].size; }); const lines = [], walk = (n, pre) => { const e = Object.entries(n).sort(([a, x], [b, y]) => (typeof x === 'number') - (typeof y === 'number') || a.localeCompare(b)); e.forEach(([k, x], i) => { const last = i === e.length - 1; lines.push(`${pre}${last ? '└─ ' : '├─ '}${k}${typeof x === 'number' ? `  (${size(x)})` : ''}`); if (typeof x !== 'number') walk(x, pre + (last ? '   ' : '│  ')); }); }; walk(root, ''); const old = [...v.f].sort((a, b) => a.lastModified - b.lastModified), day = (f) => `${where(f)} (${new Date(f.lastModified).toLocaleDateString()})`; return parts({ Files: num(v.f.length), Folders: num(dirs.size), Size: size(sum(v.f.map((f) => f.size))), 'Empty files': num(v.f.filter((f) => !f.size).length), 'Newest file': day(old.at(-1)), 'Oldest file': day(old[0]), 'Longest path': `${num(p.reduce((a, x) => Math.max(a, x.length), 0))} characters` }, rows(byType(v.f).map(([k, [n, b]]) => ({ Type: k, Files: n, Size: size(b) }))), code(lines.join('\n'), 'folder-tree.txt'), code(`path,bytes,changed\n${v.f.map((f) => `"${where(f).replace(/"/g, '""')}",${f.size},${new Date(f.lastModified).toISOString()}`).join('\n')}`, 'folder.csv')); }, 'tree list directory');
 T('batch-rename', 'Batch Rename', 'New names for many files, packed as a ZIP', { f: many('Drop files', '*', { order: true }), pat: text('New name', '{name}-{n}', { def: '{name}', hint: '{name} old name, {n} number, {n3} number as 001, {date} day it was changed, {ext} ending' }), from: numb('First number', 1, { step: 1 }), find: text('Find in the name', ''), to: text('Replace with', ''), kase: pick('Letters', [['', 'As they are'], ['low', 'lowercase'], ['up', 'UPPERCASE']]), sp: check('Spaces to -') }, async (v) => {
   const list = v.f.map((f, i) => { let n = base(f.name); if (v.find) n = n.replaceAll(v.find, v.to); if (v.sp) n = n.replace(/\s+/g, '-'); if (v.kase) n = v.kase === 'low' ? n.toLowerCase() : n.toUpperCase(); const d = new Date(f.lastModified); let r = (v.pat || '{name}').replace(/\{(name|n(\d?)|date|ext)\}/g, (_, k, w) => (k === 'name' ? n : k === 'ext' ? ext(f.name) : k === 'date' ? new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) : String(Math.round(v.from) + i).padStart(+w || 1, '0'))).replace(/[\\/:*?"<>|]/g, '_').trim(); if (!r) r = `file-${i + 1}`; return file(f, ext(f.name) && !/\{ext\}/.test(v.pat) ? `${r}.${ext(f.name)}` : r, f.type); });
   const { uniqueNames } = await import('../lib.js'), names = uniqueNames(list.map((x) => x.name));

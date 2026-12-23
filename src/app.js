@@ -1,5 +1,5 @@
 import { catOf, cats, tools } from './registry.js';
-import { btn, fromDisk, h, store } from './lib.js';
+import { btn, fromDisk, h, store, toast } from './lib.js';
 import { accepts, dropped, dropZone, mountForm } from './form.js';
 import './tools/images.js';
 import './tools/frames.js';
@@ -25,7 +25,8 @@ const all = [...tools.values()];
 const START = ['photo-editor', 'image-compress', 'image-convert', 'pdf-editor', 'pdf-merge', 'pdf-compress', 'screenshot-studio', 'csv-studio', 'json-formatter', 'password-generator', 'qr-generator', 'invoice-generator'];
 
 /* ---------- theme ---------- */
-function setSkin(skin) {
+function setSkin(want) {
+  const skin = want === 'paper' ? want : 'nocturne';
   document.documentElement.dataset.skin = skin;
   store.set('skin', skin);
   $('theme').textContent = `THEME: ${skin.toUpperCase()}`;
@@ -126,11 +127,12 @@ function toolPage(t) {
   return t.mount ? t.mount(root, { files }) : mountForm(t, root, { files });
 }
 
-let leave;
+let leave, turn = 0;
 async function route() {
-  const here = decodeURIComponent(location.hash.slice(2));
-  (await leave)?.();
+  const here = decodeURIComponent(location.hash.slice(2)), mine = ++turn, old = leave;
   leave = undefined;
+  try { (await old)?.(); } catch (e) { console.error(e); }
+  if (mine !== turn) return; // the next page is already on its way
   main.replaceChildren();
   main.scrollTop = 0;
   if (!tools.has(here)) pending = [];
@@ -188,7 +190,7 @@ function search() { hits = find(input.value, handed?.list); at = 0; drawHits(); 
 input.oninput = search;
 addEventListener('use', (e) => openSearch(e.detail));
 addEventListener('choose', (e) => openSearch(null, e.detail));
-addEventListener('opened', (e) => openSearch(fromDisk(e.detail)));
+addEventListener('opened', (e) => { const l = fromDisk(e.detail); if (l.length) openSearch(l); else toast('There are no files that BaiserKit can open there.'); });
 input.onkeydown = (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % (hits.length || 1); drawHits(); }
   if (e.key === 'Enter' && hits[at]) { e.preventDefault(); open(hits[at]); }

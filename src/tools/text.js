@@ -51,7 +51,7 @@ T('sort-lines', 'Sort Lines', 'Sort alphabetically, by number inside, or by leng
 T('reverse-lines', 'Reverse Lines', 'Flip the order of the lines', (s) => lines(s).reverse().join('\n'), LINES);
 T('remove-empty-lines', 'Remove Empty Lines', 'Delete blank lines', (s) => lines(s).filter((x) => x.trim()).join('\n'), LINES);
 T('shuffle-lines', 'Shuffle Lines', 'Put lines in a random order', (s) => shuffle(lines(s).filter((x) => x.trim())).join('\n'), LINES, {}, { go: 'Shuffle' });
-T('line-numbers', 'Line Numbers', 'Add a number to every line, or take them off', (s, v) => { const l = lines(s); if (v.mode === 'remove') return l.map((x) => x.replace(/^\s*\d+[.):\]|\-\t ]+\s?/, '')).join('\n'); const w = String(v.start + l.length - 1).length; let n = v.start; return l.map((x) => (v.skip && !x.trim() ? x : `${String(n++).padStart(v.pad ? w : 0, '0')}${v.sep.replace('\\t', '\t')}${x}`)).join('\n'); }, LINES, { mode: pick('Do', [['add', 'Add numbers'], ['remove', 'Remove numbers']]), start: numb('Start at', 1), sep: text('After the number', '. '), pad: check('Pad with zeros'), skip: check('Skip empty lines') });
+T('line-numbers', 'Line Numbers', 'Add a number to every line, or take them off', (s, v) => { const l = lines(s); if (v.mode === 'remove') return l.map((x) => x.replace(/^\s*\d+[.):\]|\-\t ]+\s?/, '')).join('\n'); const w = String(v.start + l.length - 1).length; let n = v.start; return l.map((x) => (v.skip && !x.trim() ? x : `${String(n++).padStart(v.pad ? w : 0, '0')}${v.sep.replace('\\t', '\t')}${x}`)).join('\n'); }, LINES, { mode: pick('Do', [['add', 'Add numbers'], ['remove', 'Remove numbers']]), start: numb('Start at', 1), sep: text('After the number', '', { def: '. ' }), pad: check('Pad with zeros'), skip: check('Skip empty lines') });
 
 /* ---------- cleaning ---------- */
 const straight = (s) => s.replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'").replace(/[\u201c\u201d\u201e\u201f\u2033\u00ab\u00bb]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/\u00a0/g, ' ');
@@ -154,7 +154,7 @@ screen('markdown-editor', 'Markdown Editor', 'Write Markdown with a live preview
   const prev = h('div', { class: 'panel prose', style: { overflow: 'auto', maxHeight: '72vh' }, 'aria-label': 'Preview' });
   const ta = h('textarea', { 'aria-label': 'Markdown', style: { minHeight: '72vh' }, value: store.get('md-draft', MD) });
   let n = 0;
-  const draw = async () => { const mine = ++n; store.set('md-draft', ta.value); const out = await markdown(ta.value); if (mine === n) prev.innerHTML = out; };
+  const draw = async () => { const mine = ++n; store.set('md-draft', ta.value); const out = await markdown(ta.value, true); if (mine === n) prev.innerHTML = out; };
   const read = async (f) => { try { ta.value = await textOf(f); } catch (e) { toast(e.message); } draw(); };
   const wrap = (a, b = a, ph = 'text') => { const { selectionStart: s, selectionEnd: e } = ta; const sel = ta.value.slice(s, e) || ph; ta.setRangeText(a + sel + b, s, e, 'end'); ta.setSelectionRange(s + a.length, s + a.length + sel.length); ta.focus(); draw(); };
   const line = (p) => { const s = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1; const e = ta.selectionEnd; ta.setRangeText(ta.value.slice(s, e).split('\n').map((l) => p + l).join('\n'), s, e, 'end'); ta.focus(); draw(); };
@@ -166,7 +166,7 @@ screen('markdown-editor', 'Markdown Editor', 'Write Markdown with a live preview
     btn('Open', () => open.click(), S), btn('Save .md', () => save(file(ta.value, 'notes.md')), { class: 'btn main small' }), btn('Save HTML', async () => save(file(`<!doctype html><meta charset="utf-8"><title>Notes</title>\n${await markdown(ta.value)}`, 'notes.html')), S), btn('Save PDF', async () => save(await htmlToPdf(await markdown(ta.value), 'notes.pdf', { css: 'th,td{border:1px solid #ccc;padding:4px 8px}' })), S), btn('Copy HTML', async () => copy(await markdown(ta.value)), S), open), h('div', { class: 'half' }, ta, prev)));
   if (files?.[0]) read(files[0]); else draw();
 }, { accept: '.md,.markdown,.txt', tags: 'md write' });
-T('markdown-preview', 'Markdown Preview', 'Render a Markdown file the full width of the window', async (s) => html(await markdown(s)), MD, {}, { layout: 'stack' });
+T('markdown-preview', 'Markdown Preview', 'Render a Markdown file the full width of the window', async (s) => html(await markdown(s, true)), MD, {}, { layout: 'stack' });
 T('markdown-to-html', 'Markdown to HTML', 'Convert Markdown to clean HTML', async (s) => codeView(await markdown(s), 'xml', 'page.html'), MD);
 T('html-to-markdown', 'HTML to Markdown', 'Convert HTML to Markdown', async (s) => { const TD = (await import('turndown')).default; return code(new TD({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' }).turndown(s), 'page.md'); }, '<h2>Title</h2><p>Some <strong>bold</strong> text and a <a href="https://example.com">link</a>.</p><ul><li>One</li><li>Two</li></ul>');
 const heads = (s) => { let fence = false; return lines(s).flatMap((l) => { if (/^\s*(```|~~~)/.test(l)) fence = !fence; const m = !fence && l.match(/^(#{1,6})\s+(.+?)\s*#*$/); return m ? [{ level: m[1].length, text: m[2].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '') }] : []; }); };

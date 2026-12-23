@@ -2,9 +2,11 @@
 // Recipes (studios/recipes.js) run their steps with apply().
 import { tools } from './registry.js';
 import { accepts, missing, today, unfilled } from './form.js';
-import { file, fromDisk, num, size, sum, uniqueNames, UserError } from './lib.js';
+import { file, fromDisk, num, size, sum, UserError } from './lib.js';
+import { textOf } from './bytes.js';
 
 class Wrong extends Error { name = 'Wrong'; }
+const readText = async (f) => { try { return await textOf(f); } catch (e) { throw new Wrong(e.message); } };
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const isFile = (d) => d.t === 'file' || d.t === 'files', isText = (d) => d.t === 'text' || d.t === 'area', fromFile = (d) => d.t === 'area' || d.t === 'pass';
 const YES = /^(yes|true|on|1)$/i, NO = /^(no|false|off|0)$/i;
@@ -32,34 +34,39 @@ export function help(id) {
   return `${t.name}: ${t.desc}\n\n${Object.entries(t.fields).map(([k, d]) => `${`  --${k} ${KIND[d.t]}`.padEnd(32)} ${about(d)}${usual(d) === '' ? '' : ` [${usual(d)}]`}`).join('\n')}\n\nThe label works as a name too: --${slug(Object.values(t.fields)[0]?.label ?? 'name')}`;
 }
 
-let tool, given, files, made;
-// Sorts the arguments by field. Gives back what has to be read from the disk as [{ key, paths }]. Key '' is for files without a field.
+let tool, given, files, made, results, remarks;
+const OWN = /^-([ofjcm])$/;
+// Sorts the arguments. own: the options for every tool. disk: what has to be read from the disk, as [{ key, paths }]. Key '' is for files without a field.
 export function plan(id, args) {
   tool = find(id); given = {}; files = {}; made = [];
-  const disk = new Map(), read = (key, p) => disk.set(key, [...(disk.get(key) ?? []), p]);
+  const own = {}, disk = new Map(), read = (key, p) => disk.set(key, [...(disk.get(key) ?? []), p]);
   for (let i = 0; i < args.length; i++) {
+    const flag = args[i].match(OWN)?.[1];
+    if (flag) { const more = flag === 'o' || flag === 'm'; if (more && args[++i] === undefined) throw new Wrong(`Something is missing after -${flag}.`); own[flag] = more ? args[i] : true; continue; }
     const m = args[i].match(/^--([^=]+)(?:=([^]*))?$/);
     if (!m) { read('', args[i]); continue; }
     const [k, d] = Object.entries(tool.fields).find(([x]) => x === m[1]) ?? Object.entries(tool.fields).find(([, x]) => slug(x.label) === m[1].toLowerCase()) ?? [];
     if (!d) throw new Wrong(`"${tool.name}" has no option --${m[1]}. Try: kit help ${id}`);
-    const free = () => args[i + 1] !== undefined && !args[i + 1].startsWith('--');
+    // A text can look like an option for every tool, such as -c. A file can't.
+    const free = () => args[i + 1] !== undefined && !args[i + 1].startsWith('--') && !(isFile(d) && OWN.test(args[i + 1]));
     let v = m[2];
     if (v === undefined && d.t === 'check') v = free() && (YES.test(args[i + 1]) || NO.test(args[i + 1])) ? args[++i] : 'yes';
     if (v === undefined) { if (!free()) throw new Wrong(`Something is missing after --${m[1]}. For a value that starts with --, write --${m[1]}=…`); v = args[++i]; }
     if (isFile(d)) { read(k, v); while (d.t === 'files' && m[2] === undefined && free()) read(k, args[++i]); } else if (fromFile(d) && /^@[^@]/.test(v)) read(k, v.slice(1)); else (given[k] ??= []).push(fromFile(d) ? v.replace(/^@@/, '@') : v);
   }
-  return [...disk].map(([key, paths]) => ({ key, paths }));
+  if (own.m !== undefined && !/^\d+$/.test(own.m)) throw new Wrong('-m needs a number.');
+  return { own, disk: [...disk].map(([key, paths]) => ({ key, paths })) };
 }
 export async function take(key, paths) {
   const list = fromDisk(paths), d = tool.fields[key];
   const put = (k, x, l) => { const ok = l.filter((f) => accepts(x.accept, f)), used = x.t === 'file' ? ok.slice(0, 1) : ok; if (used.length) files[k] = [...(files[k] ?? []), ...used]; return used; };
   if (d && isFile(d)) { if (!put(key, d, list).length) throw new Wrong(`--${key} got no file that "${tool.name}" can open.`); return; }
   // The line break at the end of a password file is no part of the password.
-  if (d) { if (list.length !== 1) throw new Wrong(`--${key} needs one file after the @.`); const t = await list[0].text(); given[key] = [d.t === 'pass' ? t.replace(/\r?\n$/, '') : t]; return; }
+  if (d) { if (list.length !== 1) throw new Wrong(`--${key} needs one file after the @.`); const t = await readText(list[0]); given[key] = [d.t === 'pass' ? t.replace(/\r?\n$/, '') : t]; return; }
   let left = list;
   for (const [k, x] of Object.entries(tool.fields)) if (isFile(x) && !files[k]) { const used = new Set(put(k, x, left)); left = left.filter((f) => !used.has(f)); }
   const box = left.length && Object.entries(tool.fields).find(([k, x]) => x.t === 'area' && !given[k]);
-  if (box) given[box[0]] = [await left.shift().text()];
+  if (box) given[box[0]] = [await readText(left.shift())];
   // A folder may hold more than the tool can open, as in the window. A file that was named may not be dropped in silence.
   const lost = left.find((f) => !f.path); if (lost) throw new Wrong(`"${tool.name}" has no use for "${lost.name}".`);
 }
@@ -130,7 +137,7 @@ function ofNode(n) {
       out.push(x.tHead ? table(body.map((l) => Object.fromEntries(l.map((c, i) => [head[i] ?? '', c])))) : { type: 'facts', value: Object.fromEntries([head, ...body].filter((l) => l?.length > 1)) });
     }
   }
-  if (!out.length && n.textContent.trim() && !all('canvas, svg, img, input, button, select, video, audio').length) out.push({ type: 'note', value: n.textContent });
+  if (!out.length) out.push(n.textContent.trim() && !all('canvas, svg, img, input, button, select, video, audio').length ? { type: 'note', value: n.textContent } : { type: 'screen' });
   return out;
 }
 
@@ -155,16 +162,22 @@ function print(x) {
   return x.type === 'facts' ? Object.entries(x.value).map(([k, y]) => `${k}: ${y}`).join('\n') : '';
 }
 export const apply = async (t, set, list, ctx = { signal: new AbortController().signal, progress() {} }, remarks = []) => items(await t.run(await values(t, set, list, remarks), { ...ctx, example: false }));
-export async function run({ json, counts, max, save }) {
-  const remarks = []; let list;
+export async function run(save) {
+  let list; remarks = [];
   try { list = await apply(tool, given, files, undefined, remarks); } catch (e) { if (!(e instanceof UserError)) throw e; list = [{ type: 'problem', value: e.message }]; }
+  if (list.length && list.every((x) => x.type === 'screen')) list = [{ type: 'problem', value: `"${tool.name}" shows its result only in the window.` }];
   if (save) list = list.map((x) => (x.type === 'text' && x.name ? { type: 'file', file: file(x.value, x.name) } : x));
-  made = list.filter((x) => x.type === 'file').map((x) => x.file);
-  const names = uniqueNames(made.map((f) => f.path ?? f.name)), out = made.map((f, i) => ({ name: names[i], size: f.size })), problem = list.some((x) => x.type === 'problem');
-  let rest = list.filter((x) => x.type !== 'file');
+  results = list.filter((x) => x.type !== 'screen');
+  made = results.filter((x) => x.type === 'file').map((x) => x.file);
+  return made.map((f) => ({ name: f.path ?? f.name, size: f.size }));
+}
+// names: what the files are called on the disk
+export function report(names, { json, counts, max }) {
+  const out = made.map((f, i) => ({ name: names[i], size: f.size })), problem = results.some((x) => x.type === 'problem');
+  let rest = results.filter((x) => x.type !== 'file');
   if (counts) rest = rest.map(count).filter(Boolean); else if (max !== null) rest.forEach((x) => shorten(x, max));
-  if (json) return { text: JSON.stringify({ tool: tool.id, ok: !problem, results: rest, files: counts ? out.map((f) => ({ size: f.size })) : out }, null, 2), remarks: counts ? '' : remarks.join('\n'), files: out, problem };
+  if (json) return { text: JSON.stringify({ tool: tool.id, ok: !problem, results: rest, files: counts ? out.map((f) => ({ size: f.size })) : out }, null, 2), remarks: counts ? '' : remarks.join('\n'), problem };
   const saved = counts || out.length > 20 ? [out.length && `${num(out.length)} file${out.length === 1 ? '' : 's'}, ${size(sum(out.map((f) => f.size)))}`] : out.map((f) => `File: ${f.name} (${size(f.size)})`);
-  return { text: rest.map(print).filter(Boolean).join('\n\n'), remarks: [...rest.filter((x) => x.type === 'note' || x.type === 'problem').map((x) => x.value), ...(counts ? [] : remarks), ...saved].filter(Boolean).join('\n'), files: out, problem };
+  return { text: rest.map(print).filter(Boolean).join('\n\n'), remarks: [...rest.filter((x) => x.type === 'note' || x.type === 'problem').map((x) => x.value), ...(counts ? [] : remarks), ...saved].filter(Boolean).join('\n'), problem };
 }
 export const part = async (i, from, to) => new Uint8Array(await made[i].slice(from, to).arrayBuffer());

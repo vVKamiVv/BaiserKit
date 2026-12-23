@@ -9,7 +9,7 @@ exports.expand = (p) => {
   return readdirSync(full, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => { const f = path.join(e.parentPath, e.name); return { full: f, rel: `${path.basename(full)}/${path.relative(full, f).replaceAll('\\', '/')}` }; });
 };
 // The page gets them through a file input, as real files on the disk, so thousands of big ones do not fill the memory. fromDisk in src/lib.js takes them.
-exports.hand = async (wc, files) => {
+async function give(wc, files) {
   const mine = !wc.debugger.isAttached();
   if (mine) wc.debugger.attach('1.3');
   try {
@@ -17,4 +17,7 @@ exports.hand = async (wc, files) => {
     if (files.length) await wc.debugger.sendCommand('DOM.setFileInputFiles', { files: files.map((f) => f.full), objectId: result.objectId });
   } finally { if (mine) wc.debugger.detach(); }
   return files.map((f) => f.rel);
-};
+}
+// One after another, because the first to end detaches the debugger.
+let last = Promise.resolve();
+exports.hand = (wc, files) => { const now = last.then(() => give(wc, files)); last = now.catch(() => {}); return now; };

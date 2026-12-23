@@ -106,8 +106,9 @@ export const umd = (src, global) => {
   return scripts.get(src);
 };
 export const store = {
-  get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
-  set(key, value) { localStorage.setItem(key, JSON.stringify(value)); },
+  // A value of another kind than the fallback is damaged, or from another version of the app.
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v !== null && typeof v === typeof fallback && Array.isArray(v) === Array.isArray(fallback) ? v : fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { toast('There is no room left for drafts and settings, so this was not kept.'); return false; } },
 };
 export const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 export const unb64 = (s) => {
@@ -181,7 +182,7 @@ function ppm(b, name) {
 export async function loadImage(f, svgWidth) {
   if (ext(f.name ?? '') === 'ppm') return ppm(await bytesOf(f), f.name);
   if (f.type === 'image/svg+xml' || ext(f.name ?? '') === 'svg') {
-    const { textOf } = await import('./bytes.js'), doc = new DOMParser().parseFromString(await textOf(f), 'image/svg+xml');
+    const { textOf } = await import('./bytes.js'), doc = new DOMParser().parseFromString(svgText(await textOf(f)), 'image/svg+xml');
     const root = doc.documentElement;
     if (root.nodeName !== 'svg') fail('This file is not a valid SVG.');
     const box = (root.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number), side = (k) => { const x = root.getAttribute(k) ?? ''; return x.includes('%') ? 0 : parseFloat(x); };
@@ -375,6 +376,8 @@ export function wrapText(g, text, width) {
   return lines;
 }
 export const svgFile = (svg, name) => file(svg, name, 'image/svg+xml');
+// An SVG taken out of a web page often lacks its namespace, and is no picture without it.
+export const svgText = (s) => (/<svg\b[^>]*\bxmlns=/.test(s) ? s : s.replace(/<svg\b/, '$& xmlns="http://www.w3.org/2000/svg"'));
 
 /* ---------- PDF ---------- */
 const PAPER = { A4: [595.28, 841.89], A3: [841.89, 1190.55], A5: [419.53, 595.28], Letter: [612, 792], Legal: [612, 1008] };
@@ -422,13 +425,14 @@ export async function htmlToPdf(body, name, { css = '', paper = 'A4', landscape 
   const html = `<!doctype html><meta charset="utf-8"><style>${PRINT_CSS}@page{size:${paper}${landscape ? ' landscape' : ''};margin:${margin}mm}${css}</style><body>${body}`;
   return file(await window.desk.pdf(html), name);
 }
-export async function clean(html) {
+// shown: for the app's own window. There the page of somebody else must not restyle the app, cover it or ask for input.
+export async function clean(html, shown) {
   const purify = (await import('dompurify')).default;
-  return purify.sanitize(html);
+  return purify.sanitize(html, shown ? { FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'dialog'], FORBID_ATTR: ['style'] } : {});
 }
-export async function markdown(md) {
+export async function markdown(md, shown) {
   const { marked } = await import('marked');
-  return clean(marked.parse(md, { gfm: true }));
+  return clean(marked.parse(md, { gfm: true }), shown);
 }
 
 /* ---------- audio and video ---------- */
@@ -461,8 +465,12 @@ export function wav(buf, name) {
 }
 export async function videoEl(f) {
   const v = h('video', { muted: true, preload: 'auto', playsInline: true, src: URL.createObjectURL(f) });
-  await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new UserError(`"${f.name}" could not be played. The app may not support its video format.`)); });
-  if (!Number.isFinite(v.duration)) { v.currentTime = 1e9; await new Promise((ok) => { v.onseeked = ok; }); }
+  try {
+    await new Promise((ok, no) => {
+      v.onerror = () => no(new UserError(`"${f.name}" could not be played. The app may not support its video format.`));
+      v.onloadeddata = () => { if (Number.isFinite(v.duration)) ok(); else { v.onseeked = ok; v.currentTime = 1e9; } };
+    });
+  } catch (e) { URL.revokeObjectURL(v.src); throw e; }
   return v;
 }
 export async function frameAt(v, t) {
@@ -473,15 +481,22 @@ export async function frameAt(v, t) {
 }
 export const tick = () => new Promise((ok) => setTimeout(ok));
 
-/* ---------- regular expressions, with a time limit ---------- */
-export function regex(op, pattern, flags, text, to = '') {
+/* ---------- work that must not freeze the window ---------- */
+// One job in a worker of its own, which ends with the answer, the signal or the time limit. null: it was stopped.
+export function inWorker(at, job, { signal, limit, late } = {}) {
   return new Promise((ok, no) => {
-    const w = new Worker('/regex-worker.js');
-    const end = (fn, x) => { clearTimeout(timer); w.terminate(); fn(x); };
-    const timer = setTimeout(() => end(no, new UserError('This pattern takes too long on this text, so it was stopped. Nested repeats such as (a+)+ are the usual cause.')), 3000);
-    w.onmessage = ({ data }) => (data.error ? end(no, new UserError(data.error)) : end(ok, data.value));
-    w.onerror = (e) => end(no, new Error(e.message));
-    w.postMessage({ op, pattern, flags, text, to });
+    const w = new Worker(at, { type: 'module' }), end = (fn, x) => { clearTimeout(timer); signal?.removeEventListener('abort', stop); w.terminate(); fn(x); }, stop = () => end(ok, null);
+    const timer = limit && setTimeout(() => end(no, new UserError(late)), limit);
+    w.onmessage = ({ data }) => (data.error ? end(no, new UserError(data.error)) : end(ok, data));
+    w.onerror = (e) => end(no, new Error(e.message || `${at} did not start.`));
+    if (signal?.aborted) stop(); else { signal?.addEventListener('abort', stop); w.postMessage(job); }
   });
+}
+export const regex = async (op, pattern, flags, text, to = '') => (await inWorker('/regex-worker.js', { op, pattern, flags, text, to }, { limit: 3000, late: 'This pattern takes too long on this text, so it was stopped. Nested repeats such as (a+)+ are the usual cause.' })).value;
+// Unpacks exactly as many bytes as the file promises. Otherwise a small file could fill the memory. kind: 'deflate' or 'deflate-raw'
+export async function inflate(data, bytes, kind, damaged) {
+  const out = new Uint8Array(bytes), r = new Blob([data]).stream().pipeThrough(new DecompressionStream(kind)).getReader(); let n = 0;
+  try { for (;;) { const { done, value } = await r.read(); if (done) break; if (n + value.length > bytes) { r.cancel(); n = -1; break; } out.set(value, n); n += value.length; } } catch { n = -1; }
+  return n === bytes ? out : fail(damaged);
 }
 export const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');

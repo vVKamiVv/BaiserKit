@@ -42,16 +42,24 @@ ${K.free ? '' : `<table class="sum"><tbody>${t.off || t.tax || t.ship ? line('Su
 const SAMPLE = { expense: [{ w: day(-3), c: 'Travel', d: 'Train to the client', p: 42.5 }, { w: day(-2), c: 'Food', d: 'Team lunch', p: 61 }], packing: [{ s: 'A-100', d: 'Ceramic mug', q: 4, z: 4 }, { s: 'B-20', d: 'Loose tea, 250 g', q: 2, z: 1 }] };
 const fresh = (kind) => ({ no: KINDS[kind].no, date: day(), due: KINDS[kind].due ? day(14) : '', from: 'Your name or company\nStreet 1\nCity', to: 'Customer name\nStreet 2\nCity', ship: '', cur: 'USD', color: '#c81d25', items: structuredClone(SAMPLE[kind] ?? [{ d: 'Design work', q: 8, p: 60 }, { d: 'Hosting, one year', q: 1, p: 120 }]), tax: kind === 'expense' ? 0 : 10, taxName: 'Tax', off: 0, offKind: '%', shipping: 0, paid: 0, notes: KINDS[kind].notes });
 
+// A saved document can be damaged, or from another version. What doesn't fit gives way to the usual value.
+function restore(kind, saved) {
+  const v = fresh(kind);
+  for (const [k, x] of Object.entries(saved ?? {})) if (k === 'items' ? Array.isArray(x) : typeof x === 'string' || (typeof x === 'number' && typeof v[k] === 'number')) v[k] = k === 'items' ? x.filter((i) => i && typeof i === 'object').map((i) => ({ ...i })) : x;
+  if (!CURRENCIES.includes(v.cur)) v.cur = 'USD';
+  return v;
+}
+
 export const documentMaker = (kind) => (root) => {
   const K = KINDS[kind], key = `doc-${kind}`;
-  let v = { ...fresh(kind), ...store.get(key, {}) };
+  let v = restore(kind, store.get(key, {}));
   const page = h('div'), shadow = page.attachShadow({ mode: 'open' });
   const paint = () => { store.set(key, v); shadow.innerHTML = `<style>${CSS}.doc{padding:44px;min-height:1000px}</style>${render(v, kind)}`; }; // every value is escaped in render()
   const inp = (label, k, type = 'text', o = {}) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), h('input', { type, value: v[k] ?? '', step: 'any', oninput: (e) => { v[k] = e.target.value; paint(); }, ...o }));
   const big = (label, k) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), h('textarea', { value: v[k] ?? '', rows: 3, style: { minHeight: '5rem' }, oninput: (e) => { v[k] = e.target.value; paint(); } }));
   const sel = (label, k, list) => { const s = h('select', { onchange: () => { v[k] = s.value; paint(); } }, list.map((x) => h('option', { value: Array.isArray(x) ? x[0] : x }, Array.isArray(x) ? x[1] : x))); s.value = v[k]; return h('label', { class: 'field' }, h('span', { class: 'label' }, label), s); };
   const cols = K.cols ?? GOODS, form = h('div', { class: 'panel studio' });
-  const drafts = () => store.get('docs', []).filter((d) => d.kind === kind);
+  const kept = () => store.get('docs', []).filter((d) => d?.v), drafts = () => kept().filter((d) => d.kind === kind);
 
   function draw() {
     const items = h('div', { class: 'studio', style: { gap: '.4rem' } }, v.items.map((it, i) => h('div', { style: { display: 'grid', gridTemplateColumns: `${cols.map(([k, , t]) => (k === 'd' ? '3fr' : t === 'number' ? '1fr' : '1.4fr')).join(' ')} 28px`, gap: '.3rem' } },
@@ -61,8 +69,8 @@ export const documentMaker = (kind) => (root) => {
     const logo = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { const c = await loadImage(logo.files[0], 600), k = Math.min(1, 600 / c.width, 300 / c.height); v.logo = await dataUrl(await encode(scaled(c, Math.max(1, c.width * k), Math.max(1, c.height * k)), 'png', 100, 'logo')); draw(); } catch (e) { toast(e.message); } } });
     const list = drafts();
     form.replaceChildren(h('div', { class: 'bar' }, btn('Save as PDF', async () => { const p = v.paper ?? 'A4'; save(await htmlToPdf(render(v, kind), `${(v.no || K.title).replace(/[\\/:*?"<>|]/g, '-')}.pdf`, { css: CSS, margin: 16, paper: p })); }, { class: 'btn main' }),
-      btn('Keep a copy', () => { store.set('docs', [{ kind, name: `${v.no} · ${(v.to ?? '').split('\n')[0]}`, v }, ...store.get('docs', []).filter((d) => !(d.kind === kind && d.v.no === v.no))].slice(0, 200)); draw(); toast('Kept'); }, { class: 'btn small' }), btn('New', () => { const n = v.no.replace(/\d+$/, (d) => String(+d + 1).padStart(d.length, '0')); v = { ...fresh(kind), from: v.from, logo: v.logo, cur: v.cur, color: v.color, tax: v.tax, taxName: v.taxName, paper: v.paper, no: n, items: [{ q: 1 }] }; draw(); }, { class: 'btn small' })),
-    list.length > 0 && h('div', { class: 'bar' }, h('label', {}, 'Kept copies', h('select', { onchange: (e) => { const d = list[+e.target.value]; if (d) { v = { ...fresh(kind), ...structuredClone(d.v) }; draw(); } } }, h('option', { value: '' }, `${list.length} saved`), list.map((d, i) => h('option', { value: i }, d.name)))), btn('Delete this one', () => { store.set('docs', store.get('docs', []).filter((d) => !(d.kind === kind && d.v.no === v.no))); draw(); }, { class: 'btn small' })) || '',
+      btn('Keep a copy', () => { if (store.set('docs', [{ kind, name: `${v.no} · ${(v.to ?? '').split('\n')[0]}`, v }, ...kept().filter((d) => !(d.kind === kind && d.v.no === v.no))].slice(0, 200))) toast('Kept'); draw(); }, { class: 'btn small' }), btn('New', () => { const n = v.no.replace(/\d+$/, (d) => String(+d + 1).padStart(d.length, '0')); v = { ...fresh(kind), from: v.from, logo: v.logo, cur: v.cur, color: v.color, tax: v.tax, taxName: v.taxName, paper: v.paper, no: n, items: [{ q: 1 }] }; draw(); }, { class: 'btn small' })),
+    list.length > 0 && h('div', { class: 'bar' }, h('label', {}, 'Kept copies', h('select', { onchange: (e) => { const d = list[+e.target.value]; if (d) { v = restore(kind, d.v); draw(); } } }, h('option', { value: '' }, `${list.length} saved`), list.map((d, i) => h('option', { value: i }, d.name)))), btn('Delete this one', () => { store.set('docs', kept().filter((d) => !(d.kind === kind && d.v.no === v.no))); draw(); }, { class: 'btn small' })) || '',
     h('div', { class: 'row' }, inp('Number', 'no'), inp('Date', 'date', 'date'), K.due && inp(K.due, 'due', 'date')), h('div', { class: 'row' }, K.extra.map(([k, l]) => inp(l, k))),
     big(K.from ?? 'From', 'from'), big(K.to, 'to'), K.ship ? big(K.ship, 'ship') : '', h('span', { class: 'kicker' }, 'LINES'), items,
     K.free ? '' : h('div', { class: 'row' }, sel('Currency', 'cur', CURRENCIES), inp('Tax (%)', 'tax', 'number'), inp('Tax name', 'taxName'), inp('Discount', 'off', 'number'), sel('Discount in', 'offKind', [['%', 'percent'], ['x', 'money']]), inp('Shipping', 'shipping', 'number'), ['invoice', 'bill', 'proforma', 'order'].includes(kind) && inp('Already paid', 'paid', 'number')),

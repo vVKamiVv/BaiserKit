@@ -1,7 +1,7 @@
 // BaiserKit without its window: `BaiserKit.exe -- run <tool> …`, or `kit run <tool> …` with kit.cmd.
 // This half finds and writes the files. src/cli.js, inside the page, reads the options and runs the tool.
 const { app } = require('electron');
-const { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } = require('node:fs');
+const { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { expand, hand } = require('./disk.js');
 
@@ -26,23 +26,29 @@ Results go to the standard output, notes and problems to the error output.
 Exit code: 0 all is well, 1 the tool found or had a problem, 2 the command is wrong, 3 a bug in BaiserKit.
 `;
 class Wrong extends Error {}
-const put = (to, s) => (s ? new Promise((ok) => { to.write(s.endsWith('\n') ? s : `${s}\n`, ok); }) : null);
+// Control codes in a text or a file name could change the title or the contents of the console window. Files and other programs get them as they are.
+const put = (to, s) => (s ? new Promise((ok) => { const t = to.isTTY ? s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '') : s; to.write(t.endsWith('\n') ? t : `${t}\n`, ok); }) : null);
 
 const find = (p) => { if (!existsSync(p)) throw new Wrong(`There is no file or folder "${p}".`); return expand(p); };
-// Names can come out of a ZIP, so nothing in them may lead out of the folder or mean a device.
-const safe = (name) => name.split(/[\\/]/).map((s) => s.replace(/[<>:"|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '')).filter(Boolean).map((s) => (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s) ? `_${s}` : s)).join(path.sep) || 'file';
+// Names can come out of a ZIP, so nothing in them may lead out of the folder, mean a device, or turn the writing direction around to hide the ending.
+const safe = (name) => name.split(/[\\/]/).map((s) => s.replace(/[<>:"|?*\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '_').replace(/[. ]+$/, '')).filter(Boolean).map((s) => (/^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[\d¹²³]) *(\.|$)/i.test(s) ? `_${s}` : s)).join(path.sep) || 'file';
+// Two names can become the same once they are safe. Windows sees no difference between a and A, and a file can't have the name of a folder next to it.
+function places(names) {
+  const key = (n) => n.toUpperCase(), list = names.map(safe), next = new Map(), taken = new Set(list.flatMap((n) => n.split(path.sep).slice(0, -1).map((_x, i, l) => key(l.slice(0, i + 1).join(path.sep)))));
+  return list.map((n) => {
+    const { dir, name, ext } = path.parse(n); let out = n;
+    for (let i = next.get(key(n)) ?? 2; taken.has(key(out)); i++) { out = path.join(dir, `${name} (${i})${ext}`); next.set(key(n), i + 1); }
+    taken.add(key(out)); return out;
+  });
+}
+// Windows marks files from the internet, and asks before it runs them. What comes out of a marked file gets the mark too.
+const markOf = (files) => { for (const { full } of files) try { return readFileSync(`${full}:Zone.Identifier`); } catch { /* no mark */ } return null; };
 
 async function start(win, args) {
-  const own = { o: null, f: false, j: false, c: false, m: null }, rest = [];
-  for (let i = 0; i < args.length; i++) {
-    const k = args[i].match(/^-([ofjcm])$/)?.[1];
-    if (!k) rest.push(args[i]); else if (k === 'o' || k === 'm') { if (args[++i] === undefined) throw new Wrong(`Something is missing after -${k}.`); own[k] = args[i]; } else own[k] = true;
-  }
-  if (own.m !== null && !/^\d+$/.test(own.m)) throw new Wrong('-m needs a number.');
-  const [command, id, ...given] = rest, wc = win.webContents;
+  const [command, id, ...given] = args, wc = win.webContents;
   if (!command || command === '-h' || command === '--help' || (command === 'help' && !id)) { await put(process.stdout, HELP); return 0; }
   if (!['list', 'help', 'run'].includes(command)) throw new Wrong(`"${command}" is not a command. Try: kit help`);
-  if (command === 'run' && !id) throw new Wrong('Which tool? Try: kit list');
+  if (command === 'run' && (!id || id.startsWith('-'))) throw new Wrong('Which tool? It comes right after "run". Try: kit list');
 
   wc.once('render-process-gone', async (_e, d) => { await put(process.stderr, `The tool stopped: ${d.reason}`); app.exit(3); });
   if (wc.isLoading()) await new Promise((ok) => { wc.once('did-finish-load', ok); });
@@ -52,22 +58,32 @@ async function start(win, args) {
     if (r?.bug) throw new Error(r.bug);
     return r;
   };
-  if (command !== 'run') { await put(process.stdout, command === 'list' ? await page('list', rest.slice(1).join(' ')) : await page('help', id)); return 0; }
+  if (command !== 'run') { await put(process.stdout, command === 'list' ? await page('list', args.slice(1).join(' ')) : await page('help', id)); return 0; }
 
-  for (const { key, paths } of await page('plan', id, given)) await page('take', key, await hand(wc, paths.flatMap(find)));
-  const r = await page('run', { json: own.j, counts: own.c, max: own.m === null ? null : +own.m, save: own.o !== null });
+  const { own, disk } = await page('plan', id, given), saving = own.o !== undefined; let mark = null;
+  for (const { key, paths } of disk) { const l = paths.flatMap(find); if (saving) mark ??= markOf(l); await page('take', key, await hand(wc, l)); }
+  const made = await page('run', saving), names = places(made.map((f) => f.name)), r = await page('report', names, { json: !!own.j, counts: !!own.c, max: own.m === undefined ? null : +own.m });
   await put(process.stdout, r.text); await put(process.stderr, r.remarks);
-  if (own.o === null) { if (r.files.length) await put(process.stderr, 'Nothing was saved. Add -o <folder> to save.'); return r.problem ? 1 : 0; }
+  if (!saving) { if (names.length) await put(process.stderr, 'Nothing was saved. Add -o <folder> to save.'); return r.problem ? 1 : 0; }
 
-  const to = r.files.map((f) => path.join(path.resolve(own.o), safe(f.name))), there = to.filter((f) => existsSync(f));
+  const dir = path.resolve(own.o), to = names.map((n) => path.join(dir, n)), there = to.filter((f) => existsSync(f));
   if (there.length && !own.f) throw new Wrong(`Nothing was saved. Already there: ${own.c ? `${there.length} files` : `"${there[0]}"${there.length > 1 ? ` and ${there.length - 1} more` : ''}`}. Add -f to replace.`);
-  for (const [i, file] of to.entries()) {
-    mkdirSync(path.dirname(file), { recursive: true });
-    const fd = openSync(file, 'w'), PART = 32 * 1024 ** 2;
-    try { for (let at = 0; at < r.files[i].size; at += PART) writeSync(fd, await page('part', i, at, at + PART)); } finally { closeSync(fd); }
-  }
-  if (to.length) await put(process.stderr, `Saved in ${path.resolve(own.o)}`);
+  await write(to, made, mark, (i, from, end) => page('part', i, from, end));
+  if (to.length) await put(process.stderr, `Saved in ${dir}`);
   return r.problem ? 1 : 0;
+}
+// Everything is written under other names first. A file that gets replaced may be one that is still being read, and must survive a full disk.
+async function write(to, made, mark, part) {
+  const PART = 32 * 1024 ** 2, temps = to.map((f, i) => path.join(path.dirname(f), `.baiserkit-${process.pid}-${i}`));
+  try {
+    for (const [i, temp] of temps.entries()) {
+      mkdirSync(path.dirname(temp), { recursive: true });
+      const fd = openSync(temp, 'wx');
+      try { for (let at = 0; at < made[i].size; at += PART) writeFileSync(fd, await part(i, at, at + PART)); } finally { closeSync(fd); }
+      if (mark) try { writeFileSync(`${temp}:Zone.Identifier`, mark); } catch { /* this disk has no marks */ }
+    }
+    for (const [i, temp] of temps.entries()) renameSync(temp, to[i]);
+  } finally { for (const temp of temps) rmSync(temp, { force: true }); }
 }
 
 // Each command has a browser folder of its own (main.js), which is locked until it ends. So the next one removes it.
@@ -78,7 +94,8 @@ function tidy() {
 module.exports = async (win, args) => {
   for (const s of [process.stdout, process.stderr]) s.on('error', () => {}); // the reader may stop early, as in `kit list | head`
   let code = 3;
-  try { code = await start(win, args); } catch (e) { if (e instanceof Wrong) code = 2; await put(process.stderr, e instanceof Wrong ? e.message : e.stack); }
+  // An error with a syscall comes from the disk: no room, no permission, a file that is in use.
+  try { code = await start(win, args); } catch (e) { const mine = e instanceof Wrong || e.syscall; if (mine) code = 2; await put(process.stderr, mine ? e.message : e.stack); }
   tidy();
   app.exit(code);
 };

@@ -41,9 +41,10 @@ const CSP = {
     "font-src 'self' blob: data:",
     "connect-src 'self' blob: data:",
     "worker-src 'self' blob:",
-    'frame-src app://play app://print',
+    'frame-src app://play',
     "object-src 'none'",
     "base-uri 'none'",
+    "form-action 'none'",
   ].join('; '),
   // Playgrounds run the user's own code here: a different origin with no access to the app.
   play: "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:",
@@ -73,7 +74,7 @@ async function serve(req) {
     const headers = new Headers(res.headers);
     if (/\.m?js$/.test(file)) headers.set('content-type', 'text/javascript; charset=utf-8');
     if (file.endsWith('.wasm')) headers.set('content-type', 'application/wasm');
-    if (file.endsWith('.html')) headers.set('content-security-policy', CSP.kit);
+    headers.set('content-security-policy', CSP.kit); // scripts too: a worker goes by the policy it came with
     headers.set('access-control-allow-origin', 'app://kit');
     return new Response(res.body, { status: res.status, headers });
   } catch {
@@ -81,8 +82,9 @@ async function serve(req) {
   }
 }
 
-const isKit = (url) => typeof url === 'string' && url.startsWith('app://kit/');
-const ALLOWED = new Set(['media', 'display-capture', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'local-fonts']);
+// The app is this one page. The libraries bring pages of their own, which must not get its rights.
+const isKit = (url) => typeof url === 'string' && /^app:\/\/kit\/(#|$)/.test(url);
+const ALLOWED = new Set(['media', 'display-capture', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
 
 function lockDown(ses) {
   ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(app|blob|data|devtools|file):/.test(d.url) }));
@@ -104,6 +106,7 @@ ipcMain.handle('pdf', fromKit(async (html, options = {}) => {
   const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
   try {
     await page.loadURL(`app://print/${id}`);
+    for (const x of ['will-navigate', 'will-frame-navigate']) page.webContents.on(x, (e) => e.preventDefault()); // a page can ask to be sent elsewhere
     return await page.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, ...options });
   } finally {
     page.destroy();
@@ -139,10 +142,13 @@ function open(paths) {
   clearTimeout(soon);
   soon = setTimeout(async () => {
     await app.whenReady(); // with several files marked, the others may arrive before the window is there
+    if (win.isDestroyed()) return;
     const wc = win.webContents;
-    if (wc.isLoading()) await new Promise((ok) => { wc.once('did-finish-load', ok); });
-    const names = await hand(wc, together.flatMap(expand));
-    wc.executeJavaScript(`dispatchEvent(new CustomEvent('opened', { detail: ${JSON.stringify(names)} }))`);
+    try {
+      if (wc.isLoading()) await new Promise((ok) => { wc.once('did-finish-load', ok); });
+      const names = await hand(wc, together.flatMap((p) => { try { return expand(p); } catch { return []; } })); // it may be gone or locked by now
+      await wc.executeJavaScript(`dispatchEvent(new CustomEvent('opened', { detail: ${JSON.stringify(names)} }))`);
+    } catch (e) { if (!win.isDestroyed()) console.error(e); }
   }, 300);
 }
 

@@ -10,7 +10,7 @@ const late = (d) => LATE[d.from ? d.t : ''];
 // The field that the files of a recipe go into: files, or the text of each file.
 const slot = (t) => { const f = Object.entries(t.fields); return f.find(([, d]) => isFile(d)) ?? f.find(([, d]) => d.t === 'area'); };
 // shortcut: tools that need a second file, such as a logo, can't be steps; keep that file with the recipe when somebody wants it.
-const usable = (t) => t.run && slot(t) && Object.values(t.fields).filter((d) => isFile(d) && !d.optional && !d.when).length < 2;
+const usable = (t) => t?.run && slot(t) && Object.values(t.fields).filter((d) => isFile(d) && !d.optional && !d.when).length < 2;
 // Tools for files first, in the order of the rail.
 const choices = () => { const rank = (t) => cats.findIndex((c) => c.id === t.cat) + (isFile(slot(t)[1]) ? 0 : 99); return [...tools.values()].filter(usable).sort((a, b) => rank(a) - rank(b)); };
 const together = (t) => { const d = slot(t)[1]; return d.t === 'files' && !!(d.order || d.min > 1 || d.folder || d.together); };
@@ -42,7 +42,7 @@ export async function cook(steps, files, ctx) {
           if (x.type === 'file') out.push(at(x.file));
           else if (x.type === 'text') out.push(at(file(x.value, `${base(g[0].name)}.${(x.name && ext(x.name)) || (isFile(d) ? 'txt' : ext(g[0].name) || 'txt')}`)));
           else if (x.type === 'problem') wrong.push({ File: from, Step: title, Problem: x.value });
-          else if (x.type === 'facts') facts.push({ File: from, ...x.value }); else if (x.type === 'table') facts.push(...x.rows.map((r) => ({ File: from, ...r })));
+          else if (x.type === 'facts') facts.push({ File: from, ...x.value }); else if (x.type === 'table') facts.push(...x.rows.map((r) => ({ File: from, ...r }))); else if (x.type === 'note') facts.push({ File: from, Note: x.value });
         }
       } catch (e) { if (!(e instanceof UserError) && e.name !== 'Wrong') throw e; wrong.push({ File: from, Step: title, Problem: plainly(e.message) }); }
     }
@@ -78,7 +78,9 @@ function stepCard(step, i, count, { changed, move, remove }) {
 }
 
 export function recipes(root, { files }) {
-  const list = store.get('recipes', []).map((r) => ({ ...r, steps: r.steps.filter((s) => tools.has(s.id)) })), blank = () => ({ name: `Recipe ${list.length + 1}`, steps: [] });
+  // What was saved can be damaged, or name a tool that can't be a step any more.
+  const texts = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([, x]) => typeof x === 'string'));
+  const list = store.get('recipes', []).filter((r) => typeof r?.name === 'string' && Array.isArray(r.steps)).map((r) => ({ name: r.name, steps: r.steps.filter((s) => usable(tools.get(s?.id))).map((s) => ({ id: s.id, set: texts(s.set), all: !!s.all })) })), blank = () => ({ name: `Recipe ${list.length + 1}`, steps: [] });
   if (!list.length) list.push(blank());
   let now = list.find((r) => r.name === store.get('recipe', '')) ?? list[0];
   const box = h('div', { class: 'panel fields' });
@@ -99,5 +101,5 @@ export function recipes(root, { files }) {
   draw();
   const below = h('div');
   root.append(h('div', { class: 'tool stack' }, box), below);
-  return mountForm({ id: 'recipes', go: 'Run the recipe', fields: { f: many('Drop files or a folder', '*', { hint: 'Your own files stay as they are. The results come out as new files, in the same folders.' }) }, run: (v, ctx) => (now.steps.length ? cook(now.steps, v.f, ctx) : fail('Add a step first.')) }, below, { files });
+  return mountForm({ id: 'recipes', go: 'Run the recipe', fields: { f: many('Drop files or a folder', '*', { hint: 'Your own files stay as they are. The results come out as new files, in the same folders.' }) }, run: (v, ctx) => (now.steps.length ? cook(structuredClone(now.steps), v.f, ctx) : fail('Add a step first.')) }, below, { files });
 }

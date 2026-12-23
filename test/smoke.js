@@ -4,7 +4,7 @@
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const dgram = require('node:dgram');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { app } = require('electron');
@@ -22,6 +22,7 @@ async function quiet(win) {
     t(() => { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = 'http://' + u; document.head.append(l); });
     t(() => { const f = document.createElement('iframe'); f.src = 'http://' + u; document.body.append(f); setTimeout(() => f.remove(), 900); });
     t(() => { const p = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${port}' }, { urls: 'turn:' + u + '?transport=tcp', username: 'a', credential: 'b' }] }); p.createDataChannel('x'); return p.createOffer().then((o) => p.setLocalDescription(o)); }); })()`;
+  await win.webContents.executeJavaScript(`new Worker(URL.createObjectURL(new Blob([${JSON.stringify(tries)}]))); desk.pdf('<img src="http://127.0.0.1:${tcp}/p"><link rel="stylesheet" href="http://127.0.0.1:${tcp}/c"><iframe src="http://127.0.0.1:${tcp}/f"></iframe><meta http-equiv="refresh" content="0;url=http://127.0.0.1:${tcp}/r">').then(() => 0)`);
   await win.webContents.executeJavaScript(`(async () => { ${tries}; const f = document.createElement('iframe'); f.src = 'app://play/'; document.body.append(f); window.playFrame = f; await new Promise((ok) => { f.onload = ok; }); })()`);
   for (const f of win.webContents.mainFrame.frames) if (f.url.startsWith('app://play')) await f.executeJavaScript(`${tries}; 0`);
   await wait(2500); await win.webContents.executeJavaScript('window.playFrame.remove()');
@@ -55,6 +56,20 @@ async function commands() {
   const bump = ['run', 'safe-replace', 'release', '--s', '@changes.txt', '-o', '.', '-f'], toml = () => readFileSync(at('release', 'app.toml'), 'utf8');
   await says('files changed in place', bump, 0, () => toml() === 'version = "1.3.0"\r\n');
   await says('nothing changed the second time', bump, 1, (r) => /0 times instead of 1/.test(r.out) && toml() === 'version = "1.3.0"\r\n');
+  // The names are the same once Windows can take them, and "a" is a file and a folder.
+  writeFileSync(at('names.zip'), zipSync(Object.fromEntries(['x:y.txt', 'x_y.txt', 'X_Y.TXT', 'a', 'a/b.txt', 'photo\u202egpj.exe'].map((n) => [n, Buffer.from(n)]))));
+  let mark = true; try { writeFileSync(`${at('names.zip')}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n'); } catch { mark = false; } // only NTFS has marks
+  await says('names that become the same, and the mark of the internet', ['run', 'zip-tool', 'names.zip', '--mode', 'out', '-o', 'same', '-j'], 0, (r) => {
+    const got = JSON.parse(r.out).files.map((f) => f.name), text = got.map((n) => readFileSync(at('same', n), 'utf8'));
+    return text.join() === 'x:y.txt,x_y.txt,X_Y.TXT,a,a/b.txt,photo\u202egpj.exe' && new Set(got.map((n) => n.toLowerCase())).size === 6 && got.at(-1) === 'photo_gpj.exe' && (!mark || /ZoneId=3/.test(readFileSync(`${at('same', got[0])}:Zone.Identifier`, 'utf8')));
+  });
+  mkdirSync(at('busy', 'b.txt'), { recursive: true }); writeFileSync(at('busy', 'a.txt'), 'mine'); writeFileSync(at('two.zip'), zipSync({ 'a.txt': Buffer.from('new'), 'b.txt': Buffer.from('new') }));
+  await says('a file that can\'t be replaced', ['run', 'zip-tool', 'two.zip', '--mode', 'out', '-o', 'busy', '-f'], 2, (r) => !/\n\s+at /.test(r.err) && readdirSync(at('busy')).join() === 'a.txt,b.txt');
+  await says('a text that looks like an option', ['run', 'hash-generator', '--text', '-c', '-j'], 0, (r) => Object.values(JSON.parse(r.out).results[0].value).includes(createHash('sha256').update('-c').digest('hex')));
+  await says('a result for the window only', ['run', 'font-pairing', '--b', 'abc'], 1, (r) => /only in the window/.test(r.err));
+  writeFileSync(at('old.txt'), Buffer.from('Tee über Öl\r\nzwei', 'latin1'));
+  await says('a text in another encoding', ['run', 'reverse-lines', 'old.txt'], 0, (r) => /^zwei\r?\nTee über Öl$/.test(r.out));
+  if (process.env.KIT) checks.push(await new Promise((ok) => { execFile('cmd.exe', ['/d', '/c', path.join(path.dirname(exe), 'kit.cmd'), 'run', 'hash-generator', '--text', 'abc'], { cwd: dir }, (e, out) => ok({ name: 'Command: kit.cmd', ok: !e && /ba7816bf8f01cfea/.test(out), got: String(e ?? out) })); }));
   await says('a checksum list saved as a file', ['run', 'file-hash', 'release', '-o', 'sums'], 0, () => /^[0-9a-f]{64} {2}app\.toml$/m.test(readFileSync(at('sums', 'SHA256SUMS.txt'), 'utf8')));
   await says('the version of a real program', ['run', 'program-inspector', process.execPath], 0, (r) => r.out.includes(`Version number: ${process.versions.electron}.0`) && /^ffmpeg\.dll\t.*come with the program/m.test(r.out));
   rmSync(dir, { recursive: true, force: true });
