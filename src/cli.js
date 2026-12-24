@@ -2,11 +2,11 @@
 // Recipes (studios/recipes.js) run their steps with apply().
 import { tools } from './registry.js';
 import { accepts, missing, today, unfilled } from './form.js';
-import { file, fromDisk, num, size, sum, UserError } from './lib.js';
+import { blame, file, fromDisk, num, size, sum, UserError } from './lib.js';
 import { textOf } from './bytes.js';
 
 class Wrong extends Error { name = 'Wrong'; }
-const readText = async (f) => { try { return await textOf(f); } catch (e) { throw new Wrong(e.message); } };
+const readText = async (f) => { try { return await textOf(f); } catch (e) { throw new Wrong((await blame(e, [f])).message); } };
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const isFile = (d) => d.t === 'file' || d.t === 'files', isText = (d) => d.t === 'text' || d.t === 'area', fromFile = (d) => d.t === 'area' || d.t === 'pass';
 const YES = /^(yes|true|on|1)$/i, NO = /^(no|false|off|0)$/i;
@@ -30,8 +30,10 @@ export function help(id) {
     d.t === 'pick' && (d.from ? 'depends on your data' : d.options.map(([v, l]) => (v === '' ? `"" (${l})` : String(v) === l ? l : `${v} (${l})`)).join(', ')),
     d.t === 'rects' && `in pixels, or all four with %${d.multi ? '. May be given several times' : ''}`,
     d.t === 'span' && 'for example 0:05-1:20. Without it, everything'].filter(Boolean).join('. ');
+  // An example stands in for a text that is left out. For a long text it doesn't, so it is shown on its own.
+  const sample = (d) => { const l = d.t === 'area' && !d.def && d.ex ? d.ex.replace(/\n$/, '').split('\n') : [], pad = `\n${' '.repeat(35)}`; return l.length ? `${pad}For example:${l.slice(0, 8).map((x) => `${pad}  ${x.length > 100 ? `${x.slice(0, 99)}…` : x}`).join('')}${l.length > 8 ? `${pad}  …` : ''}` : ''; };
   const usual = (d) => (d.t === 'check' ? (d.def ? 'yes' : 'no') : d.t === 'pick' ? (d.from ? '' : first(d)) : d.t === 'rects' ? '' : d.def || (d.t === 'text' && d.ex) || (d.def ?? ''));
-  return `${t.name}: ${t.desc}\n\n${Object.entries(t.fields).map(([k, d]) => `${`  --${k} ${KIND[d.t]}`.padEnd(32)} ${about(d)}${usual(d) === '' ? '' : ` [${usual(d)}]`}`).join('\n')}\n\nThe label works as a name too: --${slug(Object.values(t.fields)[0]?.label ?? 'name')}`;
+  return `${t.name}: ${t.desc}\n\n${Object.entries(t.fields).map(([k, d]) => `${`  --${k} ${KIND[d.t]}`.padEnd(32)} ${about(d)}${usual(d) === '' ? '' : ` [${usual(d)}]`}${typeof d.hint === 'string' ? `. ${d.hint}` : ''}${sample(d)}`).join('\n')}\n\nThe label works as a name too: --${slug(Object.values(t.fields)[0]?.label ?? 'name')}`;
 }
 
 let tool, given, files, made, results, remarks;
@@ -161,7 +163,9 @@ function print(x) {
   if (x.type === 'table') return Array.isArray(x.rows) ? (([cols]) => [cols, ...x.rows.map((r) => cols.map((c) => r[c] ?? ''))].map((r) => r.map(cell).join('\t')).join('\n') + more)([[...new Set(x.rows.flatMap(Object.keys))]]) : `Table: ${num(x.rows)} rows, ${num(x.columns)} columns`;
   return x.type === 'facts' ? Object.entries(x.value).map(([k, y]) => `${k}: ${y}`).join('\n') : '';
 }
-export const apply = async (t, set, list, ctx = { signal: new AbortController().signal, progress() {} }, remarks = []) => items(await t.run(await values(t, set, list, remarks), { ...ctx, example: false }));
+export async function apply(t, set, list, ctx = { signal: new AbortController().signal, progress() {} }, remarks = []) {
+  try { return items(await t.run(await values(t, set, list, remarks), { ...ctx, example: false })); } catch (e) { throw await blame(e, Object.values(list).flat()); }
+}
 export async function run(save) {
   let list; remarks = [];
   try { list = await apply(tool, given, files, undefined, remarks); } catch (e) { if (!(e instanceof UserError)) throw e; list = [{ type: 'problem', value: e.message }]; }

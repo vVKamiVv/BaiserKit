@@ -2,7 +2,7 @@
 import { btn, copy, file, h, num, save, store, toast, useBtn } from '../lib.js';
 import { textOf } from '../bytes.js';
 import { codeView } from '../views.js';
-import { objects, parse, typed } from '../csv.js';
+import { objects, parse, tabs, typed } from '../csv.js';
 import { flatten, jsonError, jsonPath, jsonTree, kind, parseJson, schemaOf, sortKeys, typescript, unflatten } from '../json.js';
 import { table } from '../form.js';
 
@@ -36,7 +36,7 @@ export function jsonStudio(root, { files = [] } = {}) {
   const later = () => { clearTimeout(timer); timer = setTimeout(draw, 250); };
   const put = (s) => { past.push(ta.value); if (past.length > 30) past.shift(); ta.value = s; draw(); };
   const on = (f, indent = 2) => () => { try { put(JSON.stringify(f(parseJson(ta.value)), null, indent)); } catch (e) { toast(e.message.split('\n')[0]); } };
-  const read = async (f) => { try { const s = await textOf(f); put(/\.(csv|tsv)$/i.test(f.name) ? JSON.stringify(objects(await parse(s), typed), null, 2) : s); } catch (e) { toast(e.message); } };
+  const read = async (f) => { try { const s = await textOf(f); put(/\.(csv|tsv)$/i.test(f.name) ? JSON.stringify(objects(await parse(s, { delimiter: tabs(f.name) }), typed), null, 2) : s); } catch (e) { toast(e.message); } };
   const input = h('input', { type: 'file', hidden: true, accept: '.json,.csv,.tsv,.txt', onchange: () => { if (input.files[0]) read(input.files[0]); input.value = ''; } });
   ta.ondragover = (e) => e.preventDefault();
   ta.ondrop = (e) => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); e.stopPropagation(); read(f); } };

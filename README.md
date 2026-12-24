@@ -110,8 +110,9 @@ The button is at the bottom of the home page.
 
 ## Command line
 
-The file `kit.cmd`, next to `BaiserKit.exe`, runs tools from typed commands. Open that folder in File Explorer, click the
-address bar, type `cmd` and press Enter. Then type a command, for example:
+The file `kit`, next to `BaiserKit.exe`, runs tools from typed commands. Open the folder with these files in File
+Explorer, click the address bar, type `cmd` and press Enter. A window for typing commands opens. Type a command there and
+press Enter, for example:
 
 ```
 .\kit list subtitle
@@ -138,8 +139,8 @@ screen, such as the Photo Editor, have no command.
 
 ## For developers
 
-To build the app yourself, install [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22.12 or newer. Then type
-these commands in a Command Prompt:
+To build the app yourself, install [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22.12 or newer. The build
+also uses the C# compiler that is part of Windows. Then type these commands in a Command Prompt:
 
 ```
 git clone https://github.com/vVKamiVv/BaiserKit.git
@@ -166,7 +167,7 @@ because fewer parts of the test run at once. GitHub runs the same tests on Windo
 | `src/tools/` | The tools, one file for each category or subject |
 | `src/studios/` | Tools with a screen of their own |
 | `test/` | The tests, and the list of all tools |
-| `build/` | The icon, `kit.cmd` and the licence texts that ship with the app, and the scripts that finish a build and pack a release |
+| `build/` | The icon and the licence texts that ship with the app, `kit.cs` (the source of `kit.exe`, which runs typed commands), and the scripts that finish a build and pack a release |
 | `.github/workflows/windows.yml` | The tests that GitHub runs on Windows |
 
 </details>

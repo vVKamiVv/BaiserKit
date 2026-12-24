@@ -70,7 +70,7 @@ files.tool('text-encoding', 'Text Encoding Converter', 'Convert the text files o
 /* ---------- will it fit ---------- */
 const INSTEAD = { '—': '―', '〜': '～', '‖': '∥', '−': '－', '–': '－', '¥': '￥', '¢': '￠', '£': '￡', '¬': '￢', '‾': '￣', '•': '・', '·': '・', '⋯': '…', '\u00a0': ' ', '\u200b': '', '\ufeff': '', '剝': '剥', '塡': '填', '頰': '頬', '𠮟': '叱' };
 const instead = (c, enc) => [INSTEAD[c], c.normalize('NFKC'), c.normalize('NFD').replace(/\p{M}/gu, '')].find((x) => x !== undefined && x !== c && !encode(x, enc).lost.size);
-texts.tool('shift-jis-check', 'Shift-JIS Check', 'Which letters of a text don\'t exist in Shift-JIS, and what to write instead', { s: area('Text', '日本語〜テスト — café ☕'), enc: pick('Has to fit in', [['shift_jis', 'Shift-JIS'], ['euc-jp', 'EUC-JP'], ['windows-1252', 'Western (Windows-1252)']]) }, (v) => {
+texts.tool('shift-jis-check', 'Shift-JIS Check', 'Which letters of a text don\'t exist in Shift-JIS, and what to write instead', { s: area('Text', '日本語〜テスト — café ☕'), enc: pick('Has to fit in', [['shift_jis', 'Shift-JIS'], ['euc-jp', 'EUC-JP'], ['windows-1252', 'Western (Windows-1252)']], undefined, { hint: 'Shift-JIS means the one of Windows (code page 932), which has letters such as ① and Ⅳ.' }) }, (v) => {
   const s = v.s.replace(/\r\n/g, '\n'), { bytes, lost } = encode(s, v.enc), name = encodingName(v.enc), lines = s.split('\n').map((l) => encode(l, v.enc).bytes.length), longest = Math.max(...lines), facts = { [`Bytes in ${name}`]: num(bytes.length), 'Longest line': `${num(longest)} bytes (line ${num(lines.indexOf(longest) + 1)})` };
   if (!lost.size) return parts(note(`✓ Everything fits in ${name}.`), facts);
   const better = new Map([...lost.keys()].map((c) => [c, instead(c, v.enc)])), split = s.split('\n');

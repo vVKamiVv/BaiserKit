@@ -1,6 +1,6 @@
 // Runs of numbered frames, as emulators and game ports write them: comparing two runs, and finding flicker. Imported by app.js.
-import { code, group, IMG, many, note, numb, parts, pick, rects, rows, slide } from '../registry.js';
-import { base, btn, canvas, encode, fail, file, g2d, h, loadImage, num, scaled, tick } from '../lib.js';
+import { check, code, group, IMG, many, note, numb, parts, pick, rects, rows, slide } from '../registry.js';
+import { bad, base, btn, canvas, encode, ext, fail, file, g2d, h, loadImage, num, scaled, tick } from '../lib.js';
 import { boxPx, paintText } from '../fx.js';
 import { unparse } from '../csv.js';
 
@@ -13,8 +13,25 @@ const where = (f) => f.path || f.webkitRelativePath || f.name;
 const byNumber = new Intl.Collator('en', { numeric: true });
 const inOrder = (l) => [...l].sort((a, b) => byNumber.compare(where(a), where(b)));
 const label = (f) => base(f.name);
-async function read(f, size) {
-  const c = await loadImage(f), fit = size && (c.width !== size.w || c.height !== size.h) ? scaled(c, size.w, size.h) : c;
+// The picture without its transparency, in the colours that the file holds. A canvas loses those where a pixel is see-through, a texture keeps them.
+let gl = null;
+async function solid(f) {
+  const c = await loadImage(f), g = g2d(c), img = g.getImageData(0, 0, c.width, c.height), d = img.data;
+  let clear = false; for (let i = 3; i < d.length && !clear; i += 4) clear = d[i] < 255;
+  if (!clear) return c;
+  if (!/^(?:svg|hei[cf])$/.test(ext(f.name))) {
+    const bmp = await createImageBitmap(f, { premultiplyAlpha: 'none' }); if (!gl || gl.isContextLost()) gl = new OffscreenCanvas(1, 1).getContext('webgl2') ?? fail('The colours of see-through pixels can\'t be read, because WebGL does not work on this PC.');
+    const t = gl.createTexture(), b = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp); gl.bindFramebuffer(gl.FRAMEBUFFER, b); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(d.buffer)); const wrong = gl.getError() || gl.isContextLost();
+    gl.deleteFramebuffer(b); gl.deleteTexture(t); bmp.close(); if (wrong) { gl = null; fail(`"${f.name}" can\'t be read without its transparency. It may be too big.`); }
+  }
+  for (let i = 3; i < d.length; i += 4) d[i] = 255;
+  g.putImageData(img, 0, 0);
+  return c;
+}
+async function read(f, size, flat) {
+  const c = await (flat ? solid(f) : loadImage(f)), fit = size && (c.width !== size.w || c.height !== size.h) ? scaled(c, size.w, size.h) : c;
   return { w: fit.width, h: fit.height, d: g2d(fit).getImageData(0, 0, fit.width, fit.height).data, c: fit };
 }
 // 1 for every pixel that counts, or null when all of them do.
@@ -122,7 +139,7 @@ function viewer(pair) {
 }
 
 /* ---------- comparing two runs ---------- */
-const pct = (x) => `${num(x * 100, x && x < 0.0001 ? 5 : 3)}%`, sign = (o) => (o > 0 ? `+${o}` : `${o}`), area = (b) => (b ? `${b.x}, ${b.y} · ${b.w} × ${b.h}` : '–');
+const pct = (x) => `${num(x * 100, x && x < 0.0001 ? 5 : 3)}%`, mean = (x) => (x && x < 0.001 ? 'under 0.001' : num(x, 3)), faint = (m) => !m.n && m.alpha > 0, sign = (o) => (o > 0 ? `+${o}` : `${o}`), area = (b) => (b ? `${b.x}, ${b.y} · ${b.w} × ${b.h}` : '–');
 // Two lines for every 100 frames: "#" for a new picture, "." for a repeat.
 function strips(a, b, A, B) {
   const wide = Math.max(...[...A, ...B].map((f) => label(f).length)), line = (t, l, F, i) => (l.length > i ? `${t} ${label(F[i]).padEnd(wide)}  ${l.slice(i, i + 100).map((x) => (x ? '#' : '.')).join('')}\n` : '');
@@ -131,7 +148,7 @@ function strips(a, b, A, B) {
 }
 tool('frame-compare', 'Frame Compare', 'Two pictures or two runs of frames: what differs, where, and how far they are out of step', {
   a: FRAMES('Drop the first frames (A)'), b: FRAMES('Drop the second frames (B)'),
-  tol: slide('Ignore differences up to', 8, 0, 100, 1, { hint: 'Per colour channel, from 0 to 255.' }), reach: numb('Search range (frames)', 24, { min: 0, max: 500, step: 1, hint: 'How far out of step the two runs may be.' }), ...AREAS,
+  tol: slide('Ignore differences up to', 8, 0, 100, 1, { hint: 'Per colour channel, from 0 to 255.' }), flat: check('Ignore transparency', false, { hint: 'Compares only the colours, those of see-through pixels too.' }), reach: numb('Search range (frames)', 24, { min: 0, max: 500, step: 1, hint: 'How far out of step the two runs may be.' }), ...AREAS,
 }, async (v, ctx) => {
   const A = inOrder(v.a), B = inOrder(v.b), run = A.length > 1 || B.length > 1, maskAt = maskFor(v), home = partners(A, B), steps = A.length + (run ? A.length + B.length : 0);
   let done = 0, to = home.map((j) => (j < B.length ? j : -1)), fresh = null, usual = 0;
@@ -139,7 +156,7 @@ tool('frame-compare', 'Frame Compare', 'Two pictures or two runs of frames: what
   if (run) {
     const scan = async (list) => {
       const tiny = [], news = []; let last = null;
-      for (const f of list) { if (!(await step(f))) return null; const p = await read(f); tiny.push(shrink(p)); news.push(differ(p, last, maskAt(p), v.tol)); last = p; }
+      for (const f of list) { if (!(await step(f))) return null; const p = await read(f, null, v.flat); tiny.push(shrink(p)); news.push(differ(p, last, maskAt(p), v.tol)); last = p; }
       return { tiny, news };
     };
     const a = await scan(A), b = a && await scan(B); if (!b) return null;
@@ -151,31 +168,36 @@ tool('frame-compare', 'Frame Compare', 'Two pictures or two runs of frames: what
   }
   // The bigger picture is shrunk to the smaller one, so that a port can be held against the original.
   const load = async (i) => {
-    let a = await read(A[i]), b = await read(B[to[i]]); const sizes = [`${a.w} × ${a.h}`, `${b.w} × ${b.h}`];
-    if (sizes[0] !== sizes[1]) { if (a.w * a.h > b.w * b.h) a = await read(A[i], b); else b = await read(B[to[i]], a); }
+    let a = await read(A[i], null, v.flat), b = await read(B[to[i]], null, v.flat); const sizes = [`${a.w} × ${a.h}`, `${b.w} × ${b.h}`];
+    if (sizes[0] !== sizes[1]) { if (a.w * a.h > b.w * b.h) a = await read(A[i], b, v.flat); else b = await read(B[to[i]], a, v.flat); }
     const mask = maskAt(a); return { a, b, mask, sizes, m: measure(a, b, mask, v.tol) };
   };
-  const all = [];
-  for (const [i, f] of A.entries()) { if (!(await step(f))) return null; if (to[i] >= 0) { const { m, sizes } = await load(i); all.push({ i, j: to[i], off: to[i] - home[i], m, sizes }); } }
+  // Where B runs early, the first frames of A come before its start. Repeats of the last one show a picture from that time too. No more of them than A usually shows of a picture: the start may be still.
+  const all = [], early = [], holds = []; for (const x of fresh?.[0] ?? []) if (x || !holds.length) holds.push(1); else holds[holds.length - 1]++;
+  const most = Math.min(-usual, Math.max(1, holds.sort((x, y) => x - y)[(holds.length - 1) >> 1] - 1)), start = to.findIndex((j) => j >= 0) - 1;
+  const repeats = async (i) => { const p = await read(A[i], null, v.flat); return !differ(p, await read(A[start], null, v.flat), maskAt(p), v.tol); };
+  for (const [i, f] of A.entries()) { if (!(await step(f))) return null; if (to[i] >= 0) { const { m, sizes } = await load(i); (!all.length && early.length < most && start >= 0 && m.n && await repeats(i) ? early : all).push({ i, j: to[i], off: to[i] - home[i], m, sizes }); } }
+  if (!all.length) all.push(...early.splice(0));
+  const left = early.length;
   if (!all.length) fail('No frame of A has a partner in B.');
   if (!all[0].m.seen) fail('The areas leave nothing to check.');
 
-  const worst = [...all].sort((x, y) => y.m.share - x.m.share || y.m.top - x.m.top || y.m.alpha - x.m.alpha), bad = all.filter((x) => x.m.n || x.m.alpha);
-  const look = async (x) => { const p = await load(x.i); return { ...p, text: `${label(A[x.i])} ↔ ${label(B[x.j])}${run ? ` (${sign(x.off)})` : ''} · ${pct(x.m.share)} of the pixels differ`, pics: [p.a.c, p.b.c, heat(p.a, p.b, p.mask, v.tol)] }; };
+  const worst = [...all].sort((x, y) => y.m.share - x.m.share || y.m.top - x.m.top || y.m.alpha - x.m.alpha), unlike = all.filter((x) => x.m.n || x.m.alpha), clear = all.filter((x) => faint(x.m)).length;
+  const look = async (x) => { const p = await load(x.i); return { ...p, text: `${label(A[x.i])} ↔ ${label(B[x.j])}${run ? ` (${sign(x.off)})` : ''} · ${faint(x.m) ? `${num(x.m.alpha)} pixels differ, only in their transparency` : `${pct(x.m.share)} of the pixels differ`}`, pics: [p.a.c, p.b.c, heat(p.a, p.b, p.mask, v.tol)] }; };
   const view = viewer((k) => look(worst[k])), pics = []; await view.show(0);
   for (const x of worst.slice(0, 12)) if (x === worst[0] || x.m.n || x.m.alpha) pics.push(await look(x));
   const table = [['frame_a', 'frame_b', 'offset', 'differing_pixels', 'differing_percent', 'average_difference', 'max_red', 'max_green', 'max_blue', 'max_alpha', 'alpha_pixels', 'area_x', 'area_y', 'area_width', 'area_height', 'worst_x', 'worst_y', ...(run ? ['new_in_a', 'new_in_b'] : [])],
-    ...all.map(({ i, j, off, m }) => [A[i].name, B[j].name, off, m.n, +(m.share * 100).toFixed(5), +m.mean.toFixed(4), ...m.most, m.alpha, m.box?.x, m.box?.y, m.box?.w, m.box?.h, m.spot?.[0], m.spot?.[1], ...(run ? [+fresh[0][i], +fresh[1][j]] : [])])];
+    ...all.map(({ i, j, off, m }) => [A[i].name, B[j].name, off, m.n, +(m.share * 100).toPrecision(6), +m.mean.toPrecision(6), ...m.most, m.alpha, m.box?.x, m.box?.y, m.box?.w, m.box?.h, m.spot?.[0], m.spot?.[1], ...(run ? [+fresh[0][i], +fresh[1][j]] : [])])];
   const files = [await encode(sheet(pics, ['A', 'B', 'DIFFERENCES']), 'png', 100, run ? 'worst-frames' : 'differences'), file(await unparse(table), 'frames.csv')];
   const uneven = all.find((x) => x.sizes[0] !== x.sizes[1]), said = uneven && note(`The pictures have different sizes (${uneven.sizes.join(' and ')}), so the bigger one was shrunk first.`);
   if (!run) {
     const { m } = all[0];
-    return parts(said, { Result: bad.length ? 'Different' : m.top || m.most[3] ? 'The same within the limit' : 'Exactly the same', 'Pixels that differ': `${num(m.n)} of ${num(m.seen)} (${pct(m.share)})`, 'Average difference': num(m.mean, 3), 'Biggest difference': `red ${m.most[0]}, green ${m.most[1]}, blue ${m.most[2]}, alpha ${m.most[3]}`, 'Biggest at': m.spot ? m.spot.join(', ') : '–', 'Area with differences': area(m.box), 'Pixels with another alpha': num(m.alpha) }, view.el, files);
+    return parts(unlike.length ? bad(`✗ The pictures differ${faint(m) ? ', but only in their transparency' : ''}.`) : null, said, { Result: unlike.length ? 'Different' : m.top || m.most[3] ? 'The same within the limit' : 'Exactly the same', 'Pixels that differ': `${num(m.n)} of ${num(m.seen)} (${pct(m.share)})`, 'Average difference': mean(m.mean), 'Biggest difference': `red ${m.most[0]}, green ${m.most[1]}, blue ${m.most[2]}, alpha ${m.most[3]}`, 'Biggest at': m.spot ? m.spot.join(', ') : '–', 'Area with differences': area(m.box), 'Pixels with another alpha': num(m.alpha) }, view.el, files);
   }
   const shares = all.map((x) => x.m.share).sort((x, y) => x - y), middle = (shares[(shares.length - 1) >> 1] + shares[shares.length >> 1]) / 2, news = (k, l) => `${num(fresh[k].filter(Boolean).length)} in ${num(l.length)} frames`;
   const spans = [], often = all.filter((x) => x.off === usual).length, size = Math.abs(usual); for (const x of all) { const s = spans.at(-1); if (s?.off === x.off) { s.to = x.i; s.n++; } else spans.push({ from: x.i, to: x.i, off: x.off, n: 1 }); }
-  return parts(said, { 'Frames that differ': `${num(bad.length)} of ${num(all.length)}`, Timing: `${usual ? `B is ${num(size)} frame${size === 1 ? '' : 's'} ${usual > 0 ? 'late' : 'early'}` : 'In step'} (${num(often)} of ${num(all.length)} frames)`, 'Usual difference': pct(middle), 'Highest difference': `${pct(worst[0].m.share)} in ${label(A[worst[0].i])}`, 'New pictures in A': news(0, A), 'New pictures in B': news(1, B), ...(A.length > all.length ? { 'Without a partner': num(A.length - all.length) } : {}) },
-    view.el, rows(worst.map((x, k) => ({ 'Frame in A': label(A[x.i]), 'Nearest in B': label(B[x.j]), Offset: sign(x.off), Differs: pct(x.m.share), Pixels: x.m.n, Average: num(x.m.mean, 3), 'Red, green, blue': x.m.most.slice(0, 3).join(', '), 'Other alpha': x.m.alpha, Area: area(x.m.box), ' ': btn('Show', () => { view.show(k); view.el.scrollIntoView({ block: 'start' }); }, { class: 'btn small', 'aria-label': `Show ${label(A[x.i])}` }) }))),
+  return parts(unlike.length ? bad(`✗ ${num(unlike.length)} of ${num(all.length)} frames differ${clear === unlike.length ? ', but only in their transparency' : ''}.`) : null, said, { 'Frames that differ': `${num(unlike.length)} of ${num(all.length)}`, ...(clear ? { 'Only in their transparency': num(clear) } : {}), Timing: `${usual ? `B is ${num(size)} frame${size === 1 ? '' : 's'} ${usual > 0 ? 'late' : 'early'}` : 'In step'} (${num(often)} of ${num(all.length)} frames)`, 'Usual difference': pct(middle), 'Highest difference': `${pct(worst[0].m.share)} in ${label(A[worst[0].i])}`, 'New pictures in A': news(0, A), 'New pictures in B': news(1, B), ...(A.length - left > all.length ? { 'Without a partner': num(A.length - left - all.length) } : {}), ...(left ? { 'Left out': `${num(left)} that ${left === 1 ? 'differs, a repeat' : 'differ, repeats'} of a picture from before B starts` } : {}) },
+    view.el, rows(worst.map((x, k) => ({ 'Frame in A': label(A[x.i]), 'Nearest in B': label(B[x.j]), Offset: sign(x.off), Differs: pct(x.m.share), Pixels: x.m.n, Average: mean(x.m.mean), 'Red, green, blue': x.m.most.slice(0, 3).join(', '), 'Other alpha': x.m.alpha, Area: area(x.m.box), ' ': btn('Show', () => { view.show(k); view.el.scrollIntoView({ block: 'start' }); }, { class: 'btn small', 'aria-label': `Show ${label(A[x.i])}` }) }))),
     spans.length > 1 && parts('Where the timing changes. "+2" means that B shows the same picture 2 frames later.', rows(spans.map((s) => ({ From: label(A[s.from]), To: label(A[s.to]), Frames: s.n, Offset: sign(s.off) })))),
     'New pictures (#) and repeats (.), 100 frames to a line', code(strips(...fresh, A, B), 'new-frames.txt'), files);
 }, { go: 'Compare', layout: 'stack', tags: 'diff emulator port screenshots ppm offset lag regression heat map' });
@@ -186,7 +208,7 @@ tool('flicker-finder', 'Flicker Finder', 'Finds things in a run of frames that c
 }, async (v, ctx) => {
   const F = inOrder(v.a), maskAt = maskFor(v), hits = [], far = (s, t, k) => Math.max(Math.abs(s[k] - t[k]), Math.abs(s[k + 1] - t[k + 1]), Math.abs(s[k + 2] - t[k + 2]));
   // Three different pictures in a row. A repeated frame only makes the last one longer.
-  let before = null, odd = null, last = null, news = 0;
+  let before = null, odd = null, last = null, news = 0, wide = 0;
   for (const [i, f] of F.entries()) {
     if (ctx.signal.aborted) return null;
     ctx.progress(i / F.length, `${f.name} (${i + 1} of ${F.length})`); await tick();
@@ -198,12 +220,12 @@ tool('flicker-finder', 'Flicker Finder', 'Finds things in a run of frames that c
     // Back means: closer to the first picture than a quarter of what counts as a change.
     for (let q = 0, k = 0; k < p.d.length; q++, k += 4) if ((!mask || mask[q]) && far(p.d, odd.d, k) >= v.tol && far(odd.d, before.d, k) >= v.tol && far(p.d, before.d, k) < v.tol / 4) { n++; const x = q % p.w, y = (q - x) / p.w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     if (n < v.least) continue;
-    const hit = { f: F[odd.at], long: odd.long, n, box: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } }; hits.push(hit);
+    const hit = { f: F[odd.at], long: odd.long, n, box: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } }; hits.push(hit); if (hit.box.w * hit.box.h * 2 > p.w * p.h) wide++;
     if (hits.length > 40) continue; // shortcut: pictures for the first 40 only; the table and the CSV have all of them.
     const x = Math.max(0, x0 - 12), y = Math.max(0, y0 - 12); hit.pics = [before, odd, p].map((s) => { const o = canvas(Math.min(p.w, x1 + 13) - x, Math.min(p.h, y1 + 13) - y); o.getContext('2d').drawImage(s.c, -x, -y); return o; });
   }
   const facts = { Flickers: num(hits.length), Frames: num(F.length), 'New pictures': num(news) };
   if (!hits.length) return parts(note('✓ No flicker found.'), facts);
   const pics = []; for (const x of hits.filter((y) => y.pics).sort((a, b) => b.n - a.n).slice(0, 12)) pics.push(await encode(sheet([{ text: `${label(x.f)} · ${num(x.n)} pixels in ${area(x.box)}`, pics: x.pics }], ['BEFORE', 'FLICKER', 'AFTER']), 'png', 100, `flicker-${label(x.f)}`));
-  return parts(facts, rows(hits.map((x) => ({ Frame: label(x.f), 'Frames long': x.long, Pixels: x.n, Area: area(x.box) }))), [...pics, file(await unparse([['frame', 'frames_long', 'pixels', 'x', 'y', 'width', 'height'], ...hits.map((x) => [x.f.name, x.long, x.n, x.box.x, x.box.y, x.box.w, x.box.h])]), 'flicker.csv')]);
+  return parts(wide > 2 && wide * 4 > news ? 'Many frames change all over the picture, so the scene itself is probably moving. Raise "Smallest flicker", or check only one area.' : null, facts, rows(hits.map((x) => ({ Frame: label(x.f), 'Frames long': x.long, Pixels: x.n, Area: area(x.box) }))), [...pics, file(await unparse([['frame', 'frames_long', 'pixels', 'x', 'y', 'width', 'height'], ...hits.map((x) => [x.f.name, x.long, x.n, x.box.x, x.box.y, x.box.w, x.box.h])]), 'flicker.csv')]);
 }, { go: 'Find flicker', layout: 'stack', tags: 'blink glitch emulator port screenshots ppm' });

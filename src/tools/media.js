@@ -4,6 +4,7 @@ import { audioBuffer, base, btn, bytesOf, canvas, clamp, clock, clone, decodeAud
 import { db, drawSpectrum, drawWave, faster, loudness, peak, pieces, pitch, reread, rms, stretch, toChannels } from '../sound.js';
 import { textOf } from '../bytes.js';
 import { FONTS } from '../fx.js';
+import { riff, vag } from '../game-sound.js';
 import { findLoops, tagLoop, wavLoop } from '../loops.js';
 import { cuesOf, drawSubs, KINDS as SUBS, readSubs, steps, writeSubs } from '../subtitles.js';
 import { each } from './images.js';
@@ -20,6 +21,7 @@ const SND = one('Drop a sound or video file', AUD), SNDS = many('Drop sound or v
 let held = { f: null, b: null };
 async function pcm(f) { if (held.f !== f) { held = { f: null, b: null }; held = { f, b: await decodeAudio(f) }; } return held.b; }
 async function source(f, need) {
+  const game = need === 'audio' && await vag(f); if (game) f = wav(game.sound, 'sound.wav');
   const m = await import('mediabunny'), input = new m.Input({ formats: m.ALL_FORMATS, source: new m.BlobSource(f) });
   let video, audio, length;
   try { video = await input.getPrimaryVideoTrack(); audio = await input.getPrimaryAudioTrack(); length = await input.computeDuration(); } catch { fail(`"${f.name}" could not be read. ${need === 'audio' ? 'MP3, WAV, FLAC, OGG, M4A and the common video files' : 'MP4, MOV, MKV, WebM and TS files'} work.`); }
@@ -43,7 +45,7 @@ async function film(v) {
   for await (const p of frames(s, range(n, (i) => ((i + 0.5) / n) * s.length), 240)) { if (p.canvas) { const k = Math.max(900 / n / p.canvas.width, 64 / p.canvas.height), cw = 900 / n / k, ch = 64 / k; g.drawImage(p.canvas, (p.canvas.width - cw) / 2, (p.canvas.height - ch) / 2, cw, ch, x, 0, 900 / n, 64); } x += 900 / n; }
   return { el: c, length: s.length };
 }
-const outline = async (v) => { const b = await pcm(v.f); return { el: drawWave(b, 900, 90, css('--accent-ink')), length: b.duration }; };
+const outline = async (v) => { const game = await vag(v.f), b = game?.sound ?? await pcm(v.f); return { el: drawWave(b, 900, 90, css('--accent-ink')), length: b.duration, play: game && wav(b, 'sound.wav') }; }; // the player can't open a VAG file
 const chosen = (s) => (s.to - s.from < 0.01 ? fail('Choose a part that is longer than 0.01 seconds.') : s);
 
 /* ---------- writing ---------- */
@@ -120,7 +122,8 @@ tool('audio-trimmer', 'Audio Trimmer', 'Cut a piece out of a sound file', { f: S
 const CODEC = { avc: 'H.264 (AVC)', hevc: 'H.265 (HEVC)', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', aac: 'AAC', opus: 'Opus', mp3: 'MP3', flac: 'FLAC', vorbis: 'Vorbis', ac3: 'Dolby Digital (AC-3)', eac3: 'Dolby Digital Plus' };
 const codec = async (t) => { const c = await t.getCodec(), full = await t.getCodecParameterString(); return `${CODEC[c] ?? c ?? 'Unknown'}${full && full !== c ? ` (${full})` : ''}`; };
 const kbps = (x) => (Number.isFinite(x) ? (x >= 1e6 ? `${num(x / 1e6, 2)} Mbit/s` : `${num(x / 1000, 0)} kbit/s`) : '');
-const heard = async (t) => ({ 'Sound codec': await codec(t), Channels: ((n) => ({ 1: 'Mono', 2: 'Stereo', 6: '5.1' })[n] ?? String(n))(await t.getNumberOfChannels()), 'Sample rate': `${num(await t.getSampleRate())} Hz`, 'Sound bitrate': kbps((await t.computePacketStats(300)).averageBitrate) });
+const CHANNELS = { 1: 'Mono', 2: 'Stereo', 6: '5.1' };
+const heard = async (t) => ({ 'Sound codec': await codec(t), Channels: ((n) => CHANNELS[n] ?? String(n))(await t.getNumberOfChannels()), 'Sample rate': `${num(await t.getSampleRate())} Hz`, 'Sound bitrate': kbps((await t.computePacketStats(300)).averageBitrate) });
 async function tagsOf(input) {
   const t = await input.getMetadataTags().catch(() => ({})), out = {};
   for (const [k, l] of [['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['albumArtist', 'Album artist'], ['trackNumber', 'Track'], ['genre', 'Genre'], ['comment', 'Comment'], ['description', 'Description']]) if (t[k]) out[l] = String(t[k]);
@@ -128,10 +131,14 @@ async function tagsOf(input) {
   return [out, (t.images ?? []).filter((i) => i.data?.length).map((i, n) => file(i.data, `cover${n ? n + 1 : ''}.${{ 'image/png': 'png', 'image/webp': 'webp' }[i.mimeType] ?? 'jpg'}`))];
 }
 const box = async (input) => (await input.getFormat()).name;
-tool('audio-inspector', 'Audio Inspector', 'Format, length, loudness and tags of a sound file', { f: SND }, async (v) => {
-  const { input, audio, length } = await source(v.f, 'audio'), [tags, art] = await tagsOf(input), b = await pcm(v.f), l = await loudness(b);
-  return parts({ Length: clock(length), 'File type': await box(input), ...(await heard(audio)), 'File size': size(v.f.size), 'Loudest point': level(peak(b)), 'Average level': level(rms(b)), Loudness: Number.isFinite(l) ? `${num(l, 1)} LUFS` : 'silent', ...tags }, stage(drawWave(b, 900, 160, css('--accent-ink'))), art.length ? art : null);
-}, { tags: 'info properties bitrate codec id3 lufs loudness', go: 'Inspect' });
+tool('audio-inspector', 'Audio Inspector', 'Format, length, loudness, tags and loop points of a sound file', { f: one('Drop a sound or video file', `${AUD},.at3`) }, async (v) => {
+  const r = await riff(v.f), game = r ? null : await vag(v.f), skip = r?.skip ?? 0, time = (n, rate) => clock(Math.round((n / rate) * 1000) / 1000);
+  // An AT3 file counts its loop points from the start of the encoder's run-in, which no player lets you hear.
+  const loops = (list, rate) => (list.length ? parts('Loop points, counted in samples. The end is the first sample that is not played any more.', rows(list.map(({ start, end }) => ({ Start: time(start - skip, rate), End: time(end - skip, rate), Length: time(end - start, rate), 'Start sample': num(start - skip), 'End sample': num(end - skip), ...(r ? { 'In the file': `${start} to ${end - 1}` } : {}) })), { name: 'loop-points' }), skip ? `The points in the file also count the ${num(skip)} samples of run-in before the sound.` : null) : null);
+  if (r?.atrac) return parts({ ...(r.samples ? { Length: time(r.samples, r.rate) } : {}), 'File type': 'RIFF (AT3)', 'Sound codec': r.atrac, Channels: CHANNELS[r.channels] ?? String(r.channels), 'Sample rate': `${num(r.rate)} Hz`, 'Sound bitrate': kbps(r.bitrate), 'File size': size(v.f.size), ...(r.samples ? { Samples: num(r.samples) } : {}) }, loops(r.loops, r.rate) ?? 'There are no loop points in this file.', 'BaiserKit can\'t play or convert ATRAC sound. This is what the file says about itself.');
+  const { input, audio, length } = await source(game ? wav(game.sound, 'sound.wav') : v.f, 'audio'), [tags, art] = await tagsOf(input), b = game?.sound ?? await pcm(v.f), l = await loudness(b);
+  return parts({ Length: clock(length), 'File type': game ? 'VAG (PlayStation, PSP)' : await box(input), ...(await heard(audio)), ...(game ? { 'Sound codec': 'PlayStation ADPCM', 'Sound bitrate': kbps((game.sound.sampleRate / 28) * 128), ...(game.name ? { 'Name in the file': game.name } : {}) } : {}), 'File size': size(v.f.size), 'Loudest point': level(peak(b)), 'Average level': level(rms(b)), Loudness: Number.isFinite(l) ? `${num(l, 1)} LUFS` : 'silent', ...tags }, stage(drawWave(b, 900, 160, css('--accent-ink'))), loops(game?.loops ?? r?.loops ?? [], game?.sound.sampleRate ?? r?.rate), art.length ? art : null);
+}, { tags: 'info properties bitrate codec id3 lufs loudness loop smpl at3 atrac vag adpcm psp playstation', go: 'Inspect' });
 
 const PICTURE = { w: numb('Width (px)', 1600, { min: 50, max: 8000, step: 1 }), h: numb('Height (px)', 400, { min: 20, max: 4000, step: 1 }) };
 tool('audio-waveform', 'Waveform Image', 'A picture of the sound wave', { f: SND, look: pick('Style', [['solid', 'Solid'], ['bars', 'Bars'], ['line', 'Line']]), c: color('Wave colour', '#e5c07b'), clear: check('See-through background', true), bg: color('Background', '#080a12', { when: (v) => !v.clear }), ...PICTURE }, async (v) => encode(drawWave(await pcm(v.f), v.w, v.h, v.c, { look: v.look, bg: v.clear ? '' : v.bg }), 'png', 100, `${base(v.f.name)}-wave`), { tags: 'audio visual picture soundwave', go: 'Draw the wave' });
@@ -192,7 +199,7 @@ S('stereo-to-mono', 'Stereo to Mono', 'One channel instead of two', { k: pick('T
 
 const other = (v, ctx) => each(v.f, ctx, (f) => saveAs(f, v, ctx, base(f.name))), isWav = { when: (v) => v.as === 'wav' };
 const QUALITY = { ...AS, rate: pick('Sample rate', [['0', 'Same as the original'], ['48000', '48,000 Hz'], ['44100', '44,100 Hz (CD)'], ['22050', '22,050 Hz'], ['16000', '16,000 Hz (speech)']], '0', isWav), bits: pick('Bits', [['16', '16 bit'], ['24', '24 bit']], '16', isWav), ch: pick('Channels', [['0', 'Same as the original'], ['2', 'Stereo'], ['1', 'Mono']]) };
-tool('audio-converter', 'Audio Converter', 'Any sound or video file to MP3, M4A, Opus or WAV', { f: SNDS, ...QUALITY }, other, { tags: 'convert mp3 m4a aac flac ogg opus wav sound format encode', go: 'Convert' });
+tool('audio-converter', 'Audio Converter', 'Any sound or video file to MP3, M4A, Opus or WAV', { f: SNDS, ...QUALITY }, other, { tags: 'convert mp3 m4a aac flac ogg opus wav vag adpcm psp playstation sound format encode', go: 'Convert' });
 tool('extract-audio', 'Extract Audio from Video', 'Saves the sound of a video as MP3, M4A, Opus or WAV', { f: many('Drop videos', VID), ...QUALITY }, other, { tags: 'rip soundtrack mp4 mp3 convert', go: 'Take the sound out' });
 
 tool('audio-joiner', 'Join Audio', 'Several sound files in one, with a gap or a crossfade', { f: many('Drop sound files', AUD, { min: 2, order: true }), k: pick('Between them', [['none', 'Nothing'], ['gap', 'Silence'], ['fade', 'Crossfade']]), s: numb('Seconds', 1, { min: 0.05, max: 60, when: (v) => v.k !== 'none' }), ...AS }, async (v, ctx) => {

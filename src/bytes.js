@@ -114,6 +114,7 @@ export function hexPattern(s) {
 // Reads a file piece by piece, so that its size does not matter. see(bytes, offset, own): what starts within the first `own` bytes
 // belongs to this piece, the rest is only there to finish it. It ends early when see gives back false.
 export async function pieces(f, ctx, see, { from = 0, to = f.size, over = 0, piece = 2 ** 24 } = {}) {
+  if (!f.size) await f.arrayBuffer(); // a file that can't be opened counts as empty too, and only this tells
   for (let i = from; i < to; i += piece) {
     if (ctx.signal.aborted) return;
     ctx.progress((i - from) / (to - from), `Reading ${f.name}`);

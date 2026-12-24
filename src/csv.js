@@ -2,10 +2,14 @@
 import { fail, num, range, sig, sum, umd } from './lib.js';
 
 const papa = () => umd('/lib/papaparse/papaparse.min.js', 'Papa');
+// A table of texts often has more commas inside its cells than tabs between them. Where a tab follows a comma or stands in quotes, or where the first line has commas and no tab, the comma is what separates. The same goes for semicolons and "|".
+const tabbed = (s) => { const l = s.split(/\r?\n/, 10).filter((x) => x.trim()).map((x) => x.replace(/"[^"]*"/g, 'x')), first = l[0] ?? ''; return (first.includes('\t') || !/[,;|]/.test(first)) && l.filter((x) => /[^\t,;|]\t/.test(x)).length * 2 > l.length; };
+// The separator that the ending of a file name promises, for `delimiter` below.
+export const tabs = (name) => (/\.(?:tsv|tab)$/i.test(name) ? '\t' : '');
 // Blank lines are left out, and so are rows without any content at the end, where spreadsheets often leave some. `all` keeps them.
 // lines: where in the text each row starts. raw: all rows as they are, the names too, as [line, cells]. loose: takes tables with broken quotes.
 export async function parse(text, { delimiter = '', header = true, all = false, loose = false } = {}) {
-  const P = await papa(), s = text.replace(/^\uFEFF/, ''), r = P.parse(s, { delimiter: delimiter || P.parse(s, { preview: 10, skipEmptyLines: 'greedy' }).meta.delimiter });
+  const P = await papa(), s = text.replace(/^\uFEFF/, ''), r = P.parse(s, { delimiter: delimiter || (tabbed(s) ? '\t' : P.parse(s, { preview: 10, skipEmptyLines: 'greedy' }).meta.delimiter) });
   const none = (x) => x.every((c) => !c.trim()), blank = (x) => x.length < 2 && none(x); let line = 1, end = r.data.length;
   const at = r.data.map((x) => { const n = line++; for (const c of x) if (/[\r\n]/.test(c)) line += c.match(/\r\n?|\n/g).length; return n; }), errors = r.errors.map((e) => ({ code: e.code, message: e.message, line: at[e.row] ?? 1, cells: r.data[e.row] ?? [] }));
   const open = errors.find((e) => e.code === 'MissingQuotes' || (e.code === 'InvalidQuotes' && e.cells.some((c) => /[\r\n]/.test(c))));

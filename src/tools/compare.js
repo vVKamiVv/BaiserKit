@@ -4,7 +4,7 @@ import { bad, bytesOf, ext, fail, num, size, sum, tick } from '../lib.js';
 import { readText } from '../bytes.js';
 import { hashFile } from '../hash.js';
 import { flatten, parseJson } from '../json.js';
-import { parse } from '../csv.js';
+import { parse, tabs } from '../csv.js';
 import { yamlToJson } from './data.js';
 import { cuesOf, readSubs } from '../subtitles.js';
 import { chart } from '../views.js';
@@ -55,7 +55,8 @@ const JAPANESE = { all: /[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff\uff66-\uff9f]+
 const TAGS = String.raw`<[^<>\n]+>|\{[^{}\n]*\}|\[[^\[\]\n]*\]|%(?:\d+\$)?[-+#0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z)?[a-zA-Z%](?![a-zA-Z])|\\(?![nrN](?![a-zA-Z\[]))[A-Za-z]+(?:\[[^\[\]\n]*\]|\d+)?|\\[.|!<>^{}$]|\$[A-Za-z_]\w*`;
 const wide = (s) => [...s].reduce((n, c) => n + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/.test(c) ? 2 : 1), 0);
 const read = async (f) => readText(await bytesOf(f)) ?? fail(`"${f.name}" is not a text file.`);
-const columns = async (f) => (f && TABLE.test(ext(f.name)) ? (await parse((await read(f)).text)).cols : []);
+const isTable = (f) => f && TABLE.test(ext(f.name)), tableOf = async (f, header) => parse((await read(f)).text, { delimiter: tabs(f.name), header });
+const columns = async (f, header) => (isTable(f) ? (await tableOf(f, header)).cols : []);
 const guess = (list, want, last) => { const i = list.findIndex((c) => want.test(c)), k = i >= 0 ? i : last ? list.length - 1 : 0; return list.length ? [list[k], ...list.filter((_, j) => j !== k)] : []; };
 const ORIGINAL = /^(?:ja|jp|jpn|japanese|original|source|src|原文|日本語|text|message)$/i, TRANSLATION = /^(?:en|eng|english|translation|translated|target|tl|訳文|text|message)$/i;
 // msgid, msgid_plural and msgstr of a gettext file, with the lines that go on joined.
@@ -71,9 +72,9 @@ function po(t) {
   end(); return out;
 }
 // The texts of one file as [{ at, text, key }], in its order.
-async function units(f, col) {
+async function units(f, col, header) {
+  if (isTable(f)) { const r = await tableOf(f, header), i = r.cols.indexOf(col); return r.rows.map((x, n) => ({ at: `row ${r.lines[n]}`, text: x[i < 0 ? 0 : i] ?? '' })); }
   const { text: t } = await read(f), e = ext(f.name);
-  if (TABLE.test(e)) { const r = await parse(t), i = r.cols.indexOf(col); return r.rows.map((x, n) => ({ at: `row ${r.lines[n]}`, text: x[i < 0 ? 0 : i] ?? '' })); }
   if (e === 'json' || e === 'yml' || e === 'yaml') { const d = e === 'json' ? parseJson(t) : await yamlToJson(t); return Object.entries(flatten(d)).filter(([, x]) => typeof x === 'string').map(([key, x]) => ({ at: key, key, text: x })); }
   if (PAIRS.test(e)) { let head = ''; return t.split(/\r?\n/).flatMap((l) => { const h = l.match(/^\s*\[(.+)\]\s*$/); if (h) { head = `${h[1]}.`; return []; } const m = l.trim().match(/^(?![#;!]|\/\/)("(?:[^"\\]|\\.)*"\s*|[^=:]+)[=:](.*)$/), k = m && head + m[1].trimEnd(); return m ? [{ at: k, key: k, text: m[2].trim().replace(/;$/, '').trimEnd().replace(/^"(.*)"$/, '$1') }] : []; }); }
   if (SUBS.test(e)) return cuesOf(readSubs(t)).map((c, i) => ({ at: `subtitle ${i + 1}`, text: c.text, shape: c.from.toFixed(1) }));
@@ -81,7 +82,8 @@ async function units(f, col) {
 }
 texts.tool('translation-check', 'Translation Check', 'Finds missing lines, lost tags, leftover Japanese and lines that are too long in a translation', {
   a: one('Drop the original', '*', { hint: 'Text line by line, CSV, JSON, YAML, PO, INI and other key=value files, SRT, VTT and ASS.' }), b: one('Drop the translation', '*', { optional: true, hint: 'Not needed when the first file holds both, as PO files and many tables do.' }),
-  ca: pick('Column with the original', [''], undefined, { from: async (v) => guess(await columns(v.a), ORIGINAL), when: (v) => v.a && TABLE.test(ext(v.a.name)) }), cb: pick('Column with the translation', [''], undefined, { from: async (v) => guess(await columns(v.b ?? v.a), TRANSLATION, true), when: (v) => (v.b ?? v.a) && TABLE.test(ext((v.b ?? v.a).name)) }),
+  head: check('The first row has the column names', true, { when: (v) => isTable(v.a) || isTable(v.b) }),
+  ca: pick('Column with the original', [''], undefined, { from: async (v) => guess(await columns(v.a, v.head), ORIGINAL), when: (v) => isTable(v.a) }), cb: pick('Column with the translation', [''], undefined, { from: async (v) => guess(await columns(v.b ?? v.a, v.head), TRANSLATION, true), when: (v) => isTable(v.b ?? v.a) }),
   ja: pick('Look for leftover Japanese', [['all', 'Kana and kanji'], ['kana', 'Kana only, for Chinese'], ['', 'No']]), max: numb('Longest row that fits (letters)', 0, { min: 0, hint: '0 turns this off. Japanese letters count as two, tags don\'t count.' }),
   re: text('What counts as a tag', TAGS, { def: TAGS, hint: 'A regular expression. As it is, it finds <b>, {name}, [wait], %s, \\c[1] and $name.' }),
 }, async (v, ctx) => {
@@ -89,10 +91,10 @@ texts.tool('translation-check', 'Translation Check', 'Finds missing lines, lost 
   const kind = ext(v.a.name); let pairs, unsure = false;
   if (kind === 'po' || kind === 'pot') pairs = po((await read(v.b ?? v.a)).text);
   else if (!v.b && kind === 'json') pairs = (await units(v.a)).map((x) => ({ at: x.at, a: x.key.split('.').at(-1), b: x.text }));
-  else if (!v.b && TABLE.test(kind)) { if (v.ca === v.cb) fail('Choose two different columns, or add the translation as a second file.'); const [x, y] = [await units(v.a, v.ca), await units(v.a, v.cb)]; pairs = x.map((u, i) => ({ at: u.at, a: u.text, b: y[i].text })); }
+  else if (!v.b && TABLE.test(kind)) { if (v.ca === v.cb) fail('Choose two different columns, or add the translation as a second file.'); const [x, y] = [await units(v.a, v.ca, v.head), await units(v.a, v.cb, v.head)]; pairs = x.map((u, i) => ({ at: u.at, a: u.text, b: y[i].text })); }
   else if (!v.b) fail('Add the translation as the second file.');
   else {
-    const A = await units(v.a, v.ca), B = await units(v.b, v.cb), both = (x, y) => ({ at: (x ?? y).at, a: x?.text ?? null, b: y?.text ?? null });
+    const A = await units(v.a, v.ca, v.head), B = await units(v.b, v.cb, v.head), both = (x, y) => ({ at: (x ?? y).at, a: x?.text ?? null, b: y?.text ?? null });
     if (A[0]?.key !== undefined && B[0]?.key !== undefined) { const to = new Map(B.map((x) => [x.key, x])), from = new Set(A.map((x) => x.key)); pairs = [...A.map((x) => both(x, to.get(x.key))), ...B.filter((x) => !from.has(x.key)).map((x) => both(null, x))]; } else if (A.length === B.length) pairs = A.map((x, i) => both(x, B[i]));
     else {
       // Without keys, a missing line shows where the tags, numbers and empty lines of the two files stop to fit.

@@ -41,7 +41,7 @@ export const pages = (label, o = {}) => ({ t: 'pages', label, of: 'file', def: '
 
 export const IMG = 'image/*,.heic,.heif,.ppm';
 export const PDF = '.pdf';
-export const AUD = 'audio/*,video/*';
+export const AUD = 'audio/*,video/*,.vag';
 export const VID = 'video/*';
 
 /* results that need more than their type says */

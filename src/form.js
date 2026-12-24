@@ -1,5 +1,5 @@
 // Draws any tool from its definition: fields on one side, live result on the other.
-import { btn, clamp, clock, copy, ext, file as makeFile, h, num, openPdf, own, pageList, renderPage, save, size, textBar, toast, useBtn, UserError, zip } from './lib.js';
+import { blame, btn, clamp, clock, copy, ext, file as makeFile, h, num, openPdf, own, pageList, renderPage, save, size, textBar, toast, useBtn, UserError, zip } from './lib.js';
 import { textOf } from './bytes.js';
 
 export function accepts(accept, f) {
@@ -37,7 +37,7 @@ const makers = {
     // from(v) lists choices that depend on the other fields, such as the columns of a table.
     return { el: field(d, s), get: () => s.value, refresh: d.from && (async (v) => fill((await d.from(v)).map((x) => [x, x]))) };
   },
-  check: (d, on) => { const i = h('input', { type: 'checkbox', checked: d.def, onchange: on }); return { el: h('label', { class: 'check' }, i, d.label), get: () => i.checked }; },
+  check: (d, on) => { const i = h('input', { type: 'checkbox', checked: d.def, onchange: on }), el = h('label', { class: 'check' }, i, d.label); return { el: d.hint ? h('div', { class: 'field' }, h('div', {}, el), h('small', {}, d.hint)) : el, get: () => i.checked }; },
   range: (d, on) => {
     const o = h('output', {}, d.def);
     const i = h('input', { type: 'range', min: d.min, max: d.max, step: d.step, value: d.def, 'aria-label': d.label, oninput: () => { o.textContent = i.value; on(); } });
@@ -239,7 +239,7 @@ function spanField(d, on, values) {
       last = null; cleanup(); el.hidden = true;
       if (!f) return;
       const r = await d.from(all);
-      last = f; el.hidden = false; length = r.length; v.from = 0; v.to = length; url = URL.createObjectURL(f);
+      last = f; el.hidden = false; length = r.length; v.from = 0; v.to = length; url = URL.createObjectURL(r.play ?? f);
       player = h(f.type.startsWith('video/') ? 'video' : 'audio', { controls: true, src: url });
       host.replaceChildren(player); strip.replaceChildren(...(r.el ? [r.el, mark] : [])); clip.hidden = !r.el; draw();
     },
@@ -397,11 +397,12 @@ export function mountForm(tool, root, { files = [] } = {}) {
   const example = () => Object.values(fields).some((f) => !f.el.hidden && f.example?.());
   // One after another. Otherwise a slow file could overtake the next one, or a tool could start with a field that is still reading its file.
   let ready = Promise.resolve();
+  const named = (e) => blame(e, Object.values(values()).flat().filter((x) => x instanceof File));
   const prepare = (mine) => {
     const v = values();
     for (const f of Object.values(fields)) if (f.def.when) f.el.hidden = !f.def.when(v);
     return ready = ready.then(async () => {
-      try { for (const f of Object.values(fields)) if (mine === run) await f.refresh?.(values()); return mine === run; } catch (e) { if (mine === run) problem(e); return false; }
+      try { for (const f of Object.values(fields)) if (mine === run) await f.refresh?.(values()); return mine === run; } catch (e) { const why = await named(e); if (mine === run) problem(why); return false; }
     });
   };
   function problem(e) {
@@ -428,7 +429,7 @@ export function mountForm(tool, root, { files = [] } = {}) {
       clearResult(host);
       tag.hidden = !example();
       show(host, r);
-    } catch (e) { if (mine === run) problem(e); } finally { clearTimeout(busyTimer); }
+    } catch (e) { const why = await named(e); if (mine === run) problem(why); } finally { clearTimeout(busyTimer); }
   }
   function changed() {
     clearTimeout(timer);

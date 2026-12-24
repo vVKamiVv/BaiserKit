@@ -92,7 +92,7 @@ function lzma2() {
 }
 
 /* ---------- what both ways share ---------- */
-const MAGIC = [0xd6, 0xc3, 0xc4, 0], TYPE = new Uint8Array(512), SIZE = new Uint8Array(512), MODE = new Uint8Array(512), [ADD, RUN, COPY] = [1, 2, 3];
+const MAGIC = [0xd6, 0xc3, 0xc4, 0], TYPE = new Uint8Array(512), SIZE = new Uint8Array(512), MODE = new Uint8Array(512), [ADD, RUN, COPY, AGAIN] = [1, 2, 3, 4]; // AGAIN: a copy from the new file itself
 { // The usual code table (RFC 3284, 5.6). Each code stands for up to two steps.
   let i = 0; const put = (...l) => { l.forEach(([t, s = 0, m = 0], k) => { TYPE[i * 2 + k] = t; SIZE[i * 2 + k] = s; MODE[i * 2 + k] = m; }); i++; };
   put([RUN]); for (let s = 0; s < 18; s++) put([ADD, s]);
@@ -169,7 +169,7 @@ const WINDOW = 2 ** 23, REACH = 2 ** 26; // xdelta3's own sizes, so that every p
 function writer() {
   let b = new Uint8Array(1024), n = 0;
   const room = (k) => { if (n + k > b.length) { const x = new Uint8Array(Math.max(b.length * 2, n + k)); x.set(b); b = x; } };
-  const w = { byte(x) { room(1); b[n++] = x; }, bytes(x) { room(x.length); b.set(x, n); n += x.length; }, int(x) { const l = [x % 128]; while ((x = Math.floor(x / 128))) l.unshift((x % 128) | 128); w.bytes(l); }, done: () => b.subarray(0, n) };
+  const w = { byte(x) { room(1); b[n++] = x; }, last(x) { b[n - 1] = x; }, bytes(x) { room(x.length); b.set(x, n); n += x.length; }, int(x) { const l = [x % 128]; while ((x = Math.floor(x / 128))) l.unshift((x % 128) | 128); w.bytes(l); }, done: () => b.subarray(0, n) };
   return w;
 }
 const width = (x) => { let n = 1; while ((x = Math.floor(x / 128))) n++; return n; };
@@ -184,6 +184,8 @@ export async function makePatch(old, made, ctx) {
     let x = 0; for (let k = 0; k < B; k++) x = (Math.imul(x, M) + a[i + k]) | 0;
     const s = slot(x); if (!slots[s]) slots[s] = i / B + 1;
   }
+  // Where in the new file each four bytes were last. What is new often comes more than once.
+  const seen = new Int32Array(2 ** 18), key = (k) => Math.imul(b[k] | (b[k + 1] << 8) | (b[k + 2] << 16) | (b[k + 3] << 24), 0x9e3779b1) >>> 14;
   const parts = [], head = writer(); head.bytes(MAGIC); head.byte(4); const names = utf8(`${leaf(made.name)}//${leaf(old.name)}/`); head.int(names.length); head.bytes(names); parts.push(head.done());
   let last = 0; // how far the old place is ahead of the new one, from the last copy
   for (let from = 0, to; from < b.length || !from; from = to) {
@@ -195,31 +197,39 @@ export async function makePatch(old, made, ctx) {
       for (let k = start; k < z;) { let e = k + 1; while (e < z && b[e] === b[k]) e++; if (e - k > 15) { if (k > s) steps.push([ADD, s, k - s]); steps.push([RUN, b[k], e - k]); s = e; } k = e; }
       if (z > s) steps.push([ADD, s, z - s]);
     };
+    const learn = (z) => { for (z = Math.min(z, to - 3); i < z; i++) seen[key(i)] = i + 1; };
     const same = (p, n) => { if (p < 0 || p + n > a.length || i + n > to) return false; for (let k = 0; k < n; k++) if (a[p + k] !== b[i + k]) return false; return true; };
     // Copies from place p of the old file, as much as fits. A long piece from too far away starts a new part of the patch.
     const copy = (p, n) => {
       if (Math.max(hi, p + n) - Math.min(lo, p) > REACH) { if (i - from > 65536 && same(p, 256)) to = i; return i === to; }
       let s = i; while (s > start && p > 0 && p > hi - REACH && b[s - 1] === a[p - 1]) { s--; p--; }
       let e = i + n; const end = Math.min(to, s - p + Math.min(a.length, Math.min(lo, p) + REACH)); while (e < end && b[e] === a[e - s + p]) e++;
-      add(s); steps.push([COPY, p, e - s]); lo = Math.min(lo, p); hi = Math.max(hi, p + e - s); last = p - s; start = i = e; ready = false; return true;
+      add(s); steps.push([COPY, p, e - s]); lo = Math.min(lo, p); hi = Math.max(hi, p + e - s); last = p - s; learn(e); start = i = e; ready = false; return true;
     };
     while (i < to) {
-      if (b[i] === a[i + last] && same(i + last, 8) && copy(i + last, 8)) continue;
-      if (i + B > to) { i++; continue; }
+      let q = -1, n = 0;
+      if (i + 4 <= to) { const k = key(i); q = seen[k] - 1; seen[k] = i + 1; if (q >= from && q < i) while (i + n < to && b[q + n] === b[i + n]) n++; }
+      if (n < 4 || n - width(i - q) - (n > 18 ? 1 : 0) < 3) n = 0; // it has to save more than it costs
+      const longer = (p) => !n || (p + n <= a.length && same(p, n));
+      if (b[i] === a[i + last] && same(i + last, 4) && longer(i + last) && copy(i + last, 4)) continue;
+      if (i + B > to && !n) { i++; continue; }
       if (!ready) { x = 0; for (let k = 0; k < B; k++) x = (Math.imul(x, M) + b[i + k]) | 0; ready = true; }
       const s = slots[slot(x)];
-      if (s && same((s - 1) * B, B) && copy((s - 1) * B, B)) continue;
+      if (s && same((s - 1) * B, B) && longer((s - 1) * B) && copy((s - 1) * B, B)) continue;
+      if (n) { let s = i; while (s > start && q > from && b[s - 1] === b[q - 1]) { s--; q--; n++; } add(s); steps.push([AGAIN, q - from, n]); learn(s + n); start = i = s + n; ready = false; continue; }
       x = (Math.imul(x, M) + b[i + B] - Math.imul(b[i], out)) | 0; i++;
     }
     add(to);
-    const seg = lo < hi ? hi - lo : 0, C = cache(), data = writer(), inst = writer(), addr = writer(); let here = seg;
+    const seg = lo < hi ? hi - lo : 0, C = cache(), data = writer(), inst = writer(), addr = writer(); let here = seg, few = 0;
     for (const [t, p, n] of steps) {
-      if (t === ADD) { inst.byte(n < 18 ? n + 1 : 1); if (n > 17) inst.int(n); data.bytes(b.subarray(p, p + n)); } else if (t === RUN) { inst.byte(0); inst.int(n); data.byte(p); } else {
-        const at = p - lo; let m = 0, v = at;
+      if (t === ADD) { few = n < 5 ? n : 0; inst.byte(n < 18 ? n + 1 : 1); if (n > 17) inst.int(n); data.bytes(b.subarray(p, p + n)); } else if (t === RUN) { few = 0; inst.byte(0); inst.int(n); data.byte(p); } else {
+        const at = t === AGAIN ? seg + p : p - lo; let m = 0, v = at;
         if (width(here - at) < width(v)) { m = 1; v = here - at; }
         C.near.forEach((y, k) => { if (at >= y && width(at - y) < width(v)) { m = k + 2; v = at - y; } });
         const k = at % 768; if (C.same[k] === at && width(v) > 1) { m = 6 + (k >> 8); v = k & 255; }
-        inst.byte(19 + 16 * m + (n < 19 ? n - 3 : 0)); if (n > 18) inst.int(n);
+        // Up to four new bytes and a short copy after them share one code.
+        if (few && n < (m < 6 ? 7 : 5)) inst.last(m < 6 ? 159 + 12 * m + 3 * few + n - 3 : 234 + 4 * (m - 6) + few); else { inst.byte(19 + 16 * m + (n < 19 ? n - 3 : 0)); if (n > 18) inst.int(n); }
+        few = 0;
         if (m > 5) addr.byte(v); else addr.int(v); C.add(at);
       }
       here += n;

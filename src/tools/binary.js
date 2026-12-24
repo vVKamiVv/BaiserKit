@@ -155,15 +155,16 @@ T('number-bits', 'Number Bits', 'One value as integer, float, fixed point and sw
   if (bits > 8) ways.push(['Bytes swapped', [...le].reverse()]);
   if (bits > 16) ways.push(['16-bit halves swapped', halves.flatMap((i) => [le[i * 2], le[i * 2 + 1]])]);
   const all = ways.map(([k, o]) => [k, read(o)]), store = (b) => `0x${hex([...b].reverse())}`, fixed = Math.round(f * 2 ** frac);
-  return parts(rows(Object.keys(all[0][1]).map((k) => ({ 'Read as': k, ...Object.fromEntries(all.map(([w, r]) => [w, r[k]])) })), { wrap: true }), raw ? null : `${t} is stored as:`, raw ? null : { 'Half float': store(floatBytes(f, 2)), Float: store(floatBytes(f, 4)), Double: store(floatBytes(f, 8)), ...Object.fromEntries([16, 32].filter((b) => Number.isFinite(fixed) && fits(BigInt(fixed), b)).map((b) => [`${b}-bit fixed point`, store(lowFirst(BigInt(fixed), b / 8))])) });
+  return parts(rows(Object.keys(all[0][1]).map((k) => ({ 'Read as': k, ...Object.fromEntries(all.map(([w, r]) => [w, r[k]])) })), { wrap: true }), raw ? null : { [`${t} as a half float`]: store(floatBytes(f, 2)), [`${t} as a float`]: store(floatBytes(f, 4)), [`${t} as a double`]: store(floatBytes(f, 8)), ...Object.fromEntries([16, 32].filter((b) => Number.isFinite(fixed) && fits(BigInt(fixed), b)).map((b) => [`${t} as ${b}-bit fixed point`, store(lowFirst(BigInt(fixed), b / 8))])) });
 }, 'float hex ieee754 endian swap fixed point half');
 
 T('bit-fields', 'Bit Fields', 'Split a register or flags value into named fields', {
-  x: area('Values', '0x00012c85\n0x00012c05', { rows: 3, hint: 'One per line. Two or more are shown side by side.' }), f: area('Fields', 'enable 0\nmode 1 3\nsize 15:8\ncount 16 8', { rows: 7, hint: 'A name with one bit, with the first bit and how many, or with last:first.' }), top: check('Bit 0 is the highest bit'),
+  x: area('Values', '0x00012c85\n0x00012c05', { rows: 3, hint: 'One per line, with up to 128 bits. Two or more are shown side by side.' }), f: area('Fields', 'enable 0\nmode 1 3\nsize 15:8\ncount 16 8', { rows: 7, hint: 'A name with one bit, with the first bit and how many, or with last:first.' }), top: check('Bit 0 is the highest bit'),
 }, (v) => {
-  const vals = v.x.split(/[\n,;]+/).map((x) => x.replace(/[\s_]/g, '')).filter(Boolean).map((x) => (WHOLE.test(x) && fits(big(x), 64) ? big(x) : fail(`"${x}" is not a whole number of up to 64 bits.`)));
+  const given = v.x.split(/[\n,;]+/).map((x) => x.replace(/[\s_]/g, '')).filter(Boolean), vals = given.map((x) => (WHOLE.test(x) && fits(big(x), 128) ? big(x) : fail(`"${x}" is not a whole number of up to 128 bits.`)));
   if (!vals.length) fail('Add at least one value.');
-  const bits = vals.every((x) => fits(x, 32)) ? 32 : 64, us = vals.map((x) => BigInt.asUintN(bits, x)); let named = 0n;
+  // The zeros in front of a hex value count: 0x0000000000000001 is a 64-bit register.
+  const bits = [32, 64, 128].find((b) => vals.every((x) => fits(x, b)) && given.every((x) => (x.match(/0x(.*)/i)?.[1].length ?? 0) * 4 <= b)) ?? 128, us = vals.map((x) => BigInt.asUintN(bits, x)); let named = 0n;
   const line = (name, label, get) => { const l = us.map(get); return { Field: name, Bits: label, ...Object.fromEntries(l.map((x, i) => [l.length > 1 ? `Value ${i + 1}` : 'Value', x > 9n ? `${x} (0x${x.toString(16)})` : String(x)])), ...(l.length > 1 ? { Same: l.every((x) => x === l[0]) ? '✓' : '✗ differs' } : {}) }; };
   const out = v.f.split('\n').map((l) => l.replace(/\/\/.*/, '').trim()).filter(Boolean).map((l) => {
     const m = l.match(/^(.+?)[\s:]+(\d+)(?:\s*([:\s-])\s*(\d+))?$/) ?? fail(`"${l}" is not a field. Write "mode 1 3" or "mode 3:1".`), a = +m[2], count = m[4] !== undefined && /\s/.test(m[3]);

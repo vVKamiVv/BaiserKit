@@ -1,7 +1,7 @@
-// BaiserKit without its window: `BaiserKit.exe -- run <tool> …`, or `kit run <tool> …` with kit.cmd.
+// BaiserKit without its window: `BaiserKit.exe -- run <tool> …`, or `kit run <tool> …` with kit.exe (build/kit.cs).
 // This half finds and writes the files. src/cli.js, inside the page, reads the options and runs the tool.
 const { app } = require('electron');
-const { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs');
+const { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { expand, hand } = require('./disk.js');
 
@@ -48,13 +48,13 @@ const markOf = (files, old) => files.reduce((best, { full }) => { try { const m 
 async function start(win, args) {
   const [command, id, ...given] = args, wc = win.webContents;
   if (!command || command === '-h' || command === '--help' || (command === 'help' && !id)) { await put(process.stdout, HELP); return 0; }
-  if (!['list', 'help', 'run'].includes(command)) throw new Wrong(`"${command}" is not a command. Try: kit help`);
+  if (!['list', 'help', 'run'].includes(command)) throw new Wrong(`"${command}" is not a command. For a tool: kit run ${command}. For help: kit help`);
   if (command === 'run' && (!id || id.startsWith('-'))) throw new Wrong('Which tool? It comes right after "run". Try: kit list');
 
   wc.once('render-process-gone', async (_e, d) => { await put(process.stderr, `The tool stopped: ${d.reason}`); app.exit(3); });
   if (wc.isLoading()) await new Promise((ok) => { wc.once('did-finish-load', ok); });
   const page = async (fn, ...a) => {
-    const r = await wc.executeJavaScript(`import('/cli.js').then((m) => m.${fn}(...${JSON.stringify(a)})).catch((e) => (e.name === 'Wrong' ? { wrong: e.message } : { bug: String(e.stack) }))`, true);
+    const r = await wc.executeJavaScript(`import('/cli.js').then((m) => m.${fn}(...${JSON.stringify(a)})).catch((e) => (e.name === 'Wrong' ? { wrong: e.message } : { bug: String(e.stack ?? e) }))`, true);
     if (r?.wrong) throw new Wrong(r.wrong);
     if (r?.bug) throw new Error(r.bug);
     return r;
@@ -74,8 +74,14 @@ async function start(win, args) {
   return r.problem ? 1 : 0;
 }
 // Everything is written under other names first. A file that gets replaced may be one that is still being read, and must survive a full disk.
+const runs = (pid) => { try { return process.kill(pid, 0); } catch (e) { return e.code !== 'ESRCH'; } };
 async function write(to, made, mark, part) {
   const PART = 32 * 1024 ** 2, temps = to.map((f, i) => path.join(path.dirname(f), `.baiserkit-${process.pid}-${i}`));
+  // Half a file stays behind when a command is ended while it saves. It is removed a day later: a newer one may belong to another PC that saves to the same folder.
+  for (const d of new Set(temps.map((t) => path.dirname(t)))) {
+    let names = []; try { names = readdirSync(d); } catch { /* the folder is new or can't be listed */ }
+    for (const n of names) { const pid = n.match(/^\.baiserkit-(\d+)-\d+$/)?.[1], f = path.join(d, n); if (pid && !runs(+pid)) try { if (Date.now() - statSync(f).mtimeMs > 864e5) rmSync(f, { force: true }); } catch { /* another program has it open, or is removing it */ } }
+  }
   try {
     for (const [i, temp] of temps.entries()) {
       mkdirSync(path.dirname(temp), { recursive: true });
@@ -89,7 +95,7 @@ async function write(to, made, mark, part) {
 
 // Each command has a browser folder of its own (main.js), which is locked until it ends. So the next one removes it.
 function tidy() {
-  const temp = app.getPath('temp'), runs = (pid) => { try { return process.kill(pid, 0); } catch (e) { return e.code !== 'ESRCH'; } };
+  const temp = app.getPath('temp');
   for (const d of readdirSync(temp)) { const pid = d.match(/^baiserkit-cli-(\d+)$/)?.[1]; if (pid && !runs(+pid)) try { rmSync(path.join(temp, d), { recursive: true, force: true }); } catch { /* another command is removing it */ } }
 }
 module.exports = async (win, args) => {

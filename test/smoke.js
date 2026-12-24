@@ -4,7 +4,7 @@
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const dgram = require('node:dgram');
-const { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { app } = require('electron');
@@ -76,8 +76,15 @@ async function commands() {
   writeFileSync(at('old.txt'), Buffer.from('Tee über Öl\r\nzwei', 'latin1'));
   await says('a text in another encoding', ['run', 'reverse-lines', 'old.txt'], 0, (r) => /^zwei\r?\nTee über Öl$/.test(r.out));
   // The second one: with this set, an Electron app is a plain Node that runs any script.
-  if (process.env.KIT) for (const [name, prog, a, env] of [['kit.cmd', 'cmd.exe', ['/d', '/c', path.join(path.dirname(exe), 'kit.cmd')], {}], ['no use as Node', exe, ['--'], { ELECTRON_RUN_AS_NODE: '1' }]])
+  if (process.env.KIT) for (const [name, prog, a, env] of [['kit.exe', path.join(path.dirname(exe), 'kit.exe'), [], {}], ['no use as Node', exe, ['--'], { ELECTRON_RUN_AS_NODE: '1' }]])
     checks.push(await new Promise((ok) => { execFile(prog, [...a, 'run', 'hash-generator', '--text', 'abc'], { cwd: dir, env: { ...process.env, ...env } }, (e, out) => ok({ name: `Command: ${name}`, ok: !e && /ba7816bf8f01cfea/.test(out), got: String(e ?? out) })); }));
+  if (process.env.KIT) { const odd = 'a|b>c %OS% ^&\nd "e"', want = createHash('sha256').update(odd).digest('hex'); checks.push(await new Promise((ok) => { execFile(path.join(path.dirname(exe), 'kit.exe'), ['run', 'hash-generator', '--text', odd], { cwd: dir }, (e, out) => ok({ name: 'Command: kit.exe changes no letter', ok: !e && out.includes(want), got: String(e ?? out) })); })); }
+  // Two of a day ago, one of them from a program that still runs, and a new one, which another PC may be writing. And first something that can't be removed.
+  mkdirSync(at('left', '.baiserkit-999999991-0'), { recursive: true }); utimesSync(at('left', '.baiserkit-999999991-0'), 1e9, 1e9); for (const [pid, days] of [[999999996, 2], [process.pid, 2], [999999992, 0]]) { const f = at('left', `.baiserkit-${pid}-0`), t = Date.now() / 1000 - days * 86400; writeFileSync(f, 'half'); utimesSync(f, t, t); }
+  await says('what an ended command left behind', ['run', 'file-hash', 'release', '-o', 'left'], 0, () => { const l = readdirSync(at('left')); return l.includes(`.baiserkit-${process.pid}-0`) && l.includes('.baiserkit-999999992-0') && !l.includes('.baiserkit-999999996-0') && l.length === 4; });
+  // Longer than the 259 letters that most programs of Windows can open.
+  const deep = at(...Array(3).fill('d'.repeat(80)), 'x.txt'); mkdirSync(path.dirname(deep), { recursive: true }); writeFileSync(deep, 'abc');
+  await says('a very long path', ['run', 'file-hash', deep], 0, (r) => deep.length > 260 && /ba7816bf8f01cfea/.test(r.out));
   await says('a checksum list saved as a file', ['run', 'file-hash', 'release', '-o', 'sums'], 0, () => /^[0-9a-f]{64} {2}app\.toml$/m.test(readFileSync(at('sums', 'SHA256SUMS.txt'), 'utf8')));
   await says('the version of a real program', ['run', 'program-inspector', process.execPath], 0, (r) => r.out.includes(`Version number: ${process.versions.electron}.0`) && /^ffmpeg\.dll\t.*come with the program/m.test(r.out));
   rmSync(dir, { recursive: true, force: true });
@@ -90,7 +97,11 @@ async function handed(win, open) {
   for (const f of all) { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, 'x'); }
   open([all[0]]); open([path.join(dir, 'folder')]);
   const got = await win.webContents.executeJavaScript(`new Promise((ok) => { const t = setInterval(() => { if (document.getElementById('search').open) { clearInterval(t); ok([document.getElementById('search-input').placeholder, [...document.querySelectorAll('#search-list strong')].map((x) => x.textContent).includes('Create ZIP'), [...window.diskInput.files].map((f) => f.path ?? f.name)]); } }, 50); setTimeout(() => ok('the list did not open'), 8000); })`);
+  // A file that changes after it was chosen can't be read any more, and the message has to name it.
+  for (const f of all) writeFileSync(f, 'changed since then');
+  const why = await win.webContents.executeJavaScript(`(async () => { const L = await import('/lib.js'), B = await import('/bytes.js'), f = window.diskInput.files[0]; return B.pieces(f, { signal: new AbortController().signal, progress() {} }, () => {}).then(() => 'it was read', async (e) => (await L.blame(e, [f])).message); })()`);
   rmSync(dir, { recursive: true, force: true });
+  if (!/\.txt" can't be read/.test(why)) return { name: 'A file that changed after it was chosen', ok: false, got: why };
   return { name: 'Files opened from Windows', ok: /these 2 files/.test(got[0]) && got[1] && got[2].join() === 'a ü.txt,folder/日本/b.txt', got: JSON.stringify(got) };
 }
 

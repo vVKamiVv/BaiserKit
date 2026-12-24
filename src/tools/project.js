@@ -68,19 +68,23 @@ export function seconds(s, unit = 's') {
   if (!m) return NaN;
   return !m[1] && !m[2] ? m[3] * UNIT[unit] : (m[1] ? Date.parse(m[1]) / 1000 : 0) + m[2].split(':').slice(0, -1).reduce((t, x) => (t + +x) * 60, 0) + +m[3];
 }
+// The folders of a path, up to the last slash. After a drive letter, their names may have spaces and brackets. "3/4", "10MB/20MB" and dates are no paths.
+const LETTER = String.raw`[^\s"'<>|:*?\\/()[\]{}=;,#]`, NO_SHARE = String.raw`(?![-+~]?\d${LETTER}*/\d)`;
+const FOLDERS = new RegExp(String.raw`(?<!${LETTER})(?:[a-z]:[\\/]+(?:(?:[^\s."'<>|:*?\\/]+ ${NO_SHARE})*[^\s"'<>|:*?\\/]*[\\/]+)*|${NO_SHARE}(?:${LETTER}*[\\/]+)+)`, 'gi');
 T('log-compare', 'Log Compare', 'Two logs of the same run: which events are missing, and how far apart are the rest', {
   a: one('First log', '*'), b: one('Second log', '*'),
   re: text('How a line is read', LINE, { def: LINE, hint: 'A regular expression. (?<time>…) takes the time out of a line and (?<event>…) the name of the event. Other lines are skipped.' }),
   unit: pick('Plain numbers are', [['s', 'Seconds'], ['ms', 'Milliseconds'], ['us', 'Microseconds'], ['f', 'Frames, 60 per second']]),
   zero: pick('Times count from', [['both', 'The first event that both have'], ['log', 'Zero, as written in the logs']]),
-  off: numb('Off means more than (seconds)', 0.1, { min: 0 }), loose: check('Ignore the numbers in event names'), few: check('Show only what is off or missing'),
+  off: numb('Off means more than (seconds)', 0.1, { min: 0 }), loose: check('Ignore the numbers in event names'), short: check('Ignore the folders in paths', false, { hint: 'C:\\Game\\a.bin counts as a.bin.' }), few: check('Show only what is off or missing'),
 }, async (v, ctx) => {
   let re; try { re = new RegExp(v.re, 'iu'); } catch (e) { fail(`The regular expression does not work. ${e.message}`); }
   if (!/\(\?<time>/.test(v.re) || !/\(\?<event>/.test(v.re)) fail('The regular expression needs both (?<time>…) and (?<event>…).');
   const read = async (f) => {
     const l = (await textOf(f)).split(/\r?\n/), list = l.flatMap((x, i) => {
       const g = x.match(re)?.groups, t = g?.time ? seconds(g.time, v.unit) : NaN, name = g?.event?.trim();
-      return name && !Number.isNaN(t) ? [{ line: i + 1, t, name, key: v.loose ? name.replace(/0x[\da-f]+|\d+(?:\.\d+)?/gi, '#') : name }] : [];
+      const bare = v.short ? name?.replace(FOLDERS, '') : name;
+      return name && !Number.isNaN(t) ? [{ line: i + 1, t, name, key: v.loose ? bare.replace(/0x[\da-f]+|\d+(?:\.\d+)?/gi, '#') : bare }] : [];
     });
     return list.length ? { list, left: l.filter((x) => x.trim()).length - list.length } : fail(`No line of "${f.name}" has a time and an event. Change how a line is read.`);
   };
@@ -116,7 +120,7 @@ function anchors(t) {
 const linksOf = (t) => [/\]\(\s*(?:<([^>\n]*)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+["'(][^\n]*?)?\s*\)/g, /^ {0,3}\[(?!\^)[^\]\n]+\]:\s*<?([^\s>]+)>?/gm, /\b(?:href|src|srcset)="([^"\s]+)[^"\n]*"/g].flatMap((re) => [...noCode(noFences(t)).matchAll(re)].map((m) => ({ at: m.index, link: m[1] ?? m[2] })));
 const NOBODY = /^(?:public|default|all|users?|user-?name|your?[-_ ]?(?:user)?[-_ ]?(?:name)?|name|me|runner(?:admin)?|vscode|node|app|root|ubuntu|linuxbrew|shared|some(?:one|body)|test(?:er)?|john|jane|alice|bob|foo|[a-z]|x+|\.+)$/i;
 const HOME = /(?:\b[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}|\/(?:home|Users)\/)([^\\/\s"'`<>|:*?$%{}()[\],;\0-\x1f]+)/g, DRIVE = /(?<![A-Za-z0-9])[ABD-Z]:(?:\\{1,2}|\/)[^\\/\s"'`<>|*?:][^\s"'`<>|*?:]*/g, PDB = /[A-Za-z]:\\[^\0-\x1f"<>|*?]{1,250}\.pdb/gi;
-const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, NO_EMAIL = /[@.]example\.|\.example$|no-?reply|^git@|\.(?:png|jpe?g|webp|svg|gif|avif|ico|tgz|zip|js|css)$/i;
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*[A-Za-z0-9_%+-]@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, NO_EMAIL = /[@.]example\.|\.example$|no-?reply|^git@|\.(?:png|jpe?g|webp|svg|gif|avif|ico|tgz|zip|js|css)$/i;
 // Does a pattern with stars fit? It only ever goes back to the last star. A regular expression tries all of them, which can take hours.
 export function fits(pattern, s, star, same) {
   let i = 0, k = 0, back = -1, from = 0;

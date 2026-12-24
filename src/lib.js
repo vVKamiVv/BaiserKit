@@ -42,6 +42,13 @@ export const own = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined);
 export const fail = (msg) => { throw new UserError(msg); };
 // Problems with the input, shown as they are. Anything else is a bug and also goes to the console.
 export class UserError extends Error { name = 'UserError'; }
+// A file that was moved, locked or changed after it was chosen can't be read any more. The browser's own error doesn't say which one it is.
+export async function blame(e, files) {
+  if (e instanceof DOMException && /^Not(?:Readable|Found)Error$/.test(e.name)) for (const f of files) {
+    try { await (f.size ? f.slice(0, 1) : f).arrayBuffer(); } catch { return new UserError(`"${f.path || f.name}" can't be read. Another program may be using it, or it was moved or changed after you chose it.`); }
+  }
+  return e;
+}
 
 /* ---------- files ---------- */
 export const MIME = {
@@ -440,6 +447,7 @@ export async function markdown(md, shown) {
 /* ---------- audio and video ---------- */
 const LONGEST = 100 * 60 * 48000 * 2; // samples: 100 minutes in stereo, beyond that the memory of one page runs out
 export async function decodeAudio(f) {
+  const game = await (await import('./game-sound.js')).vag(f); if (game) return game.sound;
   let rate = 48000, long = 0;
   try {
     const { Input, ALL_FORMATS, BlobSource } = await import('mediabunny');
@@ -462,7 +470,7 @@ export function wav(buf, name) {
   str(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVEfmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true);
   out.setUint32(24, buf.sampleRate, true); out.setUint32(28, buf.sampleRate * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, n * ch * 2, true);
   const data = range(ch, (c) => buf.getChannelData(c));
-  for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2) { const s = clamp(data[c][i], -1, 1); out.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2) out.setInt16(o, clamp(Math.round(data[c][i] * 32768), -32768, 32767), true); // the way back of how 16-bit sound is read, so nothing changes
   return file(out.buffer, name);
 }
 export async function videoEl(f) {

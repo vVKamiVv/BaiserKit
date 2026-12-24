@@ -1,5 +1,6 @@
-// npm run build: writes the licences of everything that ships inside the app next to BaiserKit.exe, and puts kit.cmd and BaiserKit's own licence there.
+// npm run build: writes the licences of everything that ships inside the app next to BaiserKit.exe, and puts kit.exe and BaiserKit's own licence there.
 // Electron and Chromium bring their own files (LICENSE and LICENSES.chromium.html).
+const { execFileSync } = require('node:child_process');
 const { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
@@ -30,6 +31,7 @@ parts.push(`LAME (inside @mediabunny/mp3-encoder)\nLGPL-2.0\nhttps://lame.source
   `meshoptimizer (Arseny Kapoulkine), inside three\nMIT\nhttps://github.com/zeux/meshoptimizer\n\nCopyright (c) 2016-2026 Arseny Kapoulkine\n\n${own('onnxruntime.txt').replace(/^[^]*?(?=Permission is hereby)/, '')}`,
   `Meiki text models\nLGPL-3.0\n\n${text('src', 'models', 'README.txt')}\n\n${text('node_modules', 'heic-to', 'LICENSE').replace(/^[^]*?(?= *GNU LESSER)/, '')}\n\n${own('gpl-3.0.txt')}`);
 writeFileSync(out, parts.join(`\n\n${'='.repeat(100)}\n\n`).replace(/\r?\n/g, '\r\n'));
-copyFileSync(path.join(__dirname, 'kit.cmd'), path.join(path.dirname(out), 'kit.cmd'));
+// The C# compiler that comes with Windows.
+execFileSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/target:exe', '/platform:x64', '/optimize', `/win32icon:${path.join(__dirname, 'icon.ico')}`, `/out:${path.join(path.dirname(out), 'kit.exe')}`, path.join(__dirname, 'kit.cs')], { stdio: 'inherit' });
 copyFileSync(path.join(root, 'LICENSE'), path.join(path.dirname(out), 'BaiserKit-LICENSE.txt')); // LICENSE there is Electron's
 console.log(`${parts.length - 1} licences written to ${out}`);

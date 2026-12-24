@@ -14,7 +14,7 @@ async function give(wc, files) {
   if (mine) wc.debugger.attach('1.3');
   try {
     const { result } = await wc.debugger.sendCommand('Runtime.evaluate', { expression: "window.diskInput = Object.assign(document.createElement('input'), { type: 'file', multiple: true })" });
-    if (files.length) await wc.debugger.sendCommand('DOM.setFileInputFiles', { files: files.map((f) => f.full), objectId: result.objectId });
+    if (files.length) await wc.debugger.sendCommand('DOM.setFileInputFiles', { files: files.map((f) => (f.full.length < 260 ? f.full : path.toNamespacedPath(f.full))), objectId: result.objectId }); // Chromium opens longer paths only in the form \\?\C:\…
   } finally { if (mine) wc.debugger.detach(); }
   return files.map((f) => f.rel);
 }

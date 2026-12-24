@@ -4,6 +4,57 @@ What changed in each release, grouped by type as in [Keep a Changelog](https://k
 numbers don't strictly follow [Semantic Versioning](https://semver.org): a patch release (the last number) can add small
 features too.
 
+## Unreleased
+
+### Added
+
+- **Audio Inspector:** shows the loop points of WAV, AT3 and VAG files, which say where the music jumps back to repeat.
+  For an AT3 file, it also shows what the file says about its sound, such as its length and bitrate. BaiserKit can't play
+  or convert the ATRAC sound inside AT3 files.
+- **VAG sounds:** the sound tools open VAG files, a format of PlayStation and PSP games, if they have one channel (mono).
+  Audio Converter turns them into WAV, MP3, M4A or Opus.
+- **Frame Compare:** "Ignore transparency" compares only the colours, those of see-through pixels too. The result also
+  says when frames differ only in their transparency.
+- **Translation Check:** for a table without column names, you can turn off "The first row has the column names". The
+  first row is then checked too.
+- **Log Compare:** "Ignore the folders in paths" compares logs of a program that ran from two different folders.
+  `C:\Game\a.bin` then counts as `a.bin`.
+- **Flicker Finder:** says when the scene itself is probably moving, and what you can change then.
+- **Command line:** `kit help <tool>` shows the hint of each option, and an example for options that take a long text.
+
+### Changed
+
+- **Command line:** `kit.exe` replaces `kit.cmd`. Commands that start with `kit` or `.\kit` work as before. Scripts that
+  call `kit.cmd` by its full name have to use `kit.exe`.
+- **Frame Compare:** on the command line, the exit code is now 1 when frames differ. Before, it was 0. A script that
+  should go on then has to allow exit code 1, which the tool also gives when it can't compare the frames.
+- **Command line:** if you forget `run` and type `kit <tool>`, the message now says how to write the command.
+- **Make Patch:** patches are smaller, because new data that comes more than once is usually stored only once. The patch
+  between two versions of a 20 MB program went from 16.4 to 10.2 MB.
+- **Bit Fields:** takes values of up to 128 bits instead of 64. Zeros at the front of a hex value now count towards its
+  size, so `0x0000000000000001` is a 64-bit value.
+- **Number Bits:** the names in the result now include the number, for example `1.5 as a float` instead of `Float`. A
+  script that reads them has to use the new names.
+
+### Fixed
+
+- **Command line:** a text with `|`, `>`, `%` or line breaks could arrive changed when PowerShell or another program
+  started `kit`. It now arrives as it is. The Command Prompt itself still replaces names such as `%OS%`.
+- **Long paths:** files with a path of 260 characters or more were read as empty or ended in "Error: undefined", on the
+  command line and in folders opened from the right-click menu.
+- **Command line:** a command that was ended while it saved left a file named `.baiserkit-…` behind. A command that saves
+  to the same folder at least a day later now removes it.
+- **Files that can't be read:** the message now names the file, for example when it was moved or changed after you chose
+  it.
+- **Tables:** a `.tsv` file with many commas in its texts was split at the commas instead of the tabs.
+- **Frame Compare:** the average of a very small difference was shown as 0. When the second run starts early, the first
+  run can begin with repeats of a picture from before that start. These no longer count as differences, and the result
+  says how many were left out.
+- **Tick boxes:** the hints under them were missing, for example in Watermark PDF.
+- **Project Check:** some text with several @ signs was reported as an email address.
+- **WAV files:** when Audio Trimmer and other sound tools saved a 16-bit sound as WAV, some of its values changed by the
+  smallest possible step, even in parts that you didn't edit.
+
 ## v0.1.0 — 2026-12-23
 
 ### Added

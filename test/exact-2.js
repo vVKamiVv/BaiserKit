@@ -147,8 +147,89 @@
   /* ---------- the "Example" badge ---------- */
   {
     const { mountForm } = await import('/form.js'), F = await import('/registry.js'), badge = async (how) => { const root = L.h('div'); document.body.append(root); mountForm({ id: 'x', fields: { how: F.pick('How', [['a', 'A'], ['b', 'B']], how), t: F.text('Text', 'words', { when: (v) => v.how === 'b' }) }, run: () => 'done' }, root); await T.wait(400); try { return !root.querySelector('.tag').hidden; } finally { root.remove(); } };
-    await is('A hidden field is no example', badge('a'), false); await is('A field that shows is one', badge('b'), true); await is('No empty paragraph', F.parts('a', '', undefined).list.length, 1);
+    await is('A hidden field is no example', badge('a'), false); await is('A field that shows is one', badge('b'), true); const tick = L.h('div'); mountForm({ id: 'y', fields: { c: F.check('Tick', false, { hint: 'what it does' }) }, run: () => '' }, tick); await is('A tick box shows its hint', tick.textContent.includes('what it does'), true); await is('No empty paragraph', F.parts('a', '', undefined).list.length, 1);
   }
+
+  /* ---------- tables, frames, registers and logs ---------- */
+  const { flat } = T, sheet = '# my table\nk1\tHello, world\nk2\tShe said, "no, thanks", and left\n';
+  await is('Tabs between texts with commas', call('csv-to-json', { csv: sheet }).then((r) => JSON.parse(flat(r).find((x) => typeof x === 'string') ?? r.value)[1]['Column 2']), 'She said, "no, thanks", and left');
+  await is('Commas with a tab in a text', import('/csv.js').then((C) => C.parse('a,b\n1,x\ty\n2,z\n')).then((r) => r.cols.join('|')), 'a|b');
+  for (const [name, t] of [['in quotes', 'id,note\n1,"hello\tworld"\n2,"foo\tbar"\n'], ['in quotes, without names', '1,"hello\tworld"\n2,"foo\tbar"\n'], ['on every line', 'id,note\n1,a\tb\n2,c\td\n3,e\tf\n']]) await is(`Commas with tabs ${name}`, import('/csv.js').then((C) => C.parse(t, { all: true })).then((r) => r.cols.length), 2);
+  await is('A first line with a million commas, in time', import('/csv.js').then((C) => { const t = performance.now(); return C.parse(`${','.repeat(1e6)}x\ty\n`, { all: true }).then((r) => [r.cols.length, performance.now() - t < 3000].join()); }), '2,true');
+  await is('A cell of 9 MB', import('/csv.js').then((C) => C.parse(`id,pic\n1,"${'A'.repeat(9e6)}"\n`)).then((r) => r.rows[0][1].length), 9e6);
+  for (const c of ';|') await is(`Tabs inside a table with ${c}`, import('/csv.js').then((C) => C.parse(['id;text;note', '1;Hello\tWorld;x', '2;Foo\tBar;y', '3;A\tB;z'].join('\n').replaceAll(';', c))).then((r) => r.cols.join('/')), 'id/text/note');
+  await is('Tabs with commas in quotes', import('/csv.js').then((C) => C.parse('a\tb\n"x, y, z"\t"u, v"\n"x, y, z"\t"u, v"\n')).then((r) => r.cols.join('|')), 'a|b');
+  const lines = [put('a.tsv', 'k1\tあ, い\nk2\tう\n'), put('b.tsv', 'k1\tA, b\nk2\tC\n')];
+  await says('A table without column names', 'translation-check', { a: lines[0], b: lines[1], head: false, ca: 'Column 2', cb: 'Column 2', ja: 'all', max: 0 }, '✓ All 2 texts');
+  await says('A table with column names', 'translation-check', { a: lines[0], b: lines[1], head: true, ca: 'あ, い', cb: 'A, b', ja: 'all', max: 0 }, '✓ All 1 texts');
+
+  // A PNG made byte by byte: a canvas would lose the colours of see-through pixels.
+  const { zlibSync } = await import('fflate'), { crc32 } = await import('/hash.js'), u32 = (n) => [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255], bytes = (...l) => new Uint8Array(l.flatMap((x) => [...(typeof x === 'string' ? L.utf8(x) : x)]));
+  const chunk = (t, d) => { const b = bytes(t, d); return bytes(u32(d.length), b, u32(parseInt(crc32(b), 16))); };
+  const png = (name, f) => { const raw = []; for (let y = 0; y < 6; y++) { raw.push(0); for (let x = 0; x < 9; x++) raw.push(...f(x, y)); } return put(name, new Blob([bytes([137, 80, 78, 71, 13, 10, 26, 10], chunk('IHDR', [...u32(9), ...u32(6), 8, 6, 0, 0, 0]), chunk('IDAT', zlibSync(new Uint8Array(raw))), chunk('IEND', []))])); };
+  const hue = (x, y) => [x * 25, y * 40, x * y * 5], full = png('run/f1.png', (x, y) => [...hue(x, y), 255]), clear = png('run/f1.png', (x, y) => [...hue(x, y), (x * 13 + y * 7) % 90]), wrong = png('run/f1.png', (x, y) => [...(x === 7 && y === 2 ? [0, 0, 0] : hue(x, y)), 1]);
+  await says('Only the transparency differs', 'frame-compare', { a: [png('a.png', () => [0, 0, 0, 255])], b: [png('a.png', () => [0, 0, 0, 90])] }, '✗ The pictures differ, but only in their transparency.');
+  await says('Transparency that doesn\'t count', 'frame-compare', { a: [full], b: [clear], flat: true, tol: 0 }, 'Exactly the same');
+  await says('A colour under the transparency', 'frame-compare', { a: [full], b: [wrong], flat: true, tol: 0 }, '✗ The pictures differ.', '1 of 54', '"Biggest at":"7, 2"');
+  const grey = (n, v) => png(`run/f${n}.png`, (x, y) => [100, 100, x === 4 && y === 4 ? v : 100, 255]), three = [1, 2, 3].map((n) => grey(n, 100));
+  await says('A run with a tiny difference', 'frame-compare', { a: three, b: [grey(1, 100), grey(2, 101), grey(3, 100)], tol: 0, reach: 0 }, '✗ 1 of 3 frames differ.', '"Average":"0.006"');
+  const stripes = L.range(9, (i) => png(`run/s${i}.png`, (x) => ((x + i) % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255])));
+  await says('A scene that moves is no flicker', 'flicker-finder', { a: stripes, least: 10 }, 'the scene itself is probably moving');
+
+  // Windows ends the oldest graphics context when there are too many: the next comparison has to make a new one.
+  const many = L.range(20, () => { const g = new OffscreenCanvas(1, 1).getContext('webgl2'); g?.clear(g.COLOR_BUFFER_BIT); return g; }); await T.wait(200);
+  for (const n of [1, 2]) await says(`A colour under the transparency, after many 3D views (${n})`, 'frame-compare', { a: [clear], b: [wrong], flat: true, tol: 0 }, '1 of 54'); many.forEach((g) => g?.getExtension('WEBGL_lose_context')?.loseContext());
+  // A shows every picture for two frames and B is one frame early: the first two of A are from before a cut that B doesn't show.
+  const scene = (n, name) => png(name, (x) => (n < 0 ? [255, 0, 0, 255] : [n * 20, (x * 20 + n * 9) % 256, 0, 255]));
+  await says('A repeat from before the other run', 'frame-compare', { a: L.range(12, (i) => scene(Math.floor(i / 2) * 2 - 1, `run/f${i + 10}.png`)), b: L.range(12, (i) => scene(i, `run/f${i + 10}.png`)), tol: 0 }, 'B is 1 frame early', '"Without a partner":"1"', '"Left out":"1 ');
+  // The same start, but still for eight frames, and B shows something there that A lacks: only one of those repeats may be left out.
+  const still = (n, name, more) => (n < 8 ? png(name, (x) => (more && x === 4 ? [255, 0, 0, 255] : [0, (x * 20) % 256, 0, 255])) : scene(n, name));
+  await says('A difference in a still start', 'frame-compare', { a: L.range(20, (i) => still(i - 1, `run/f${i + 10}.png`)), b: L.range(20, (i) => still(i, `run/f${i + 10}.png`, true)), tol: 0 }, '✗ 7 of 18 frames differ.', 'B is 1 frame early');
+
+  // Each frame is within the limit of the one before, but not of the picture from before B starts.
+  const fade = (n, name, more) => png(name, (x) => (more && x === 4 ? [255, 0, 0, 255] : Array(3).fill(n * 6).concat(255)));
+  await says('A difference in a slow fade', 'frame-compare', { a: L.range(30, (i) => fade(i, `run/f${i + 10}.png`)), b: L.range(30, (i) => fade(i + 5, `run/f${i + 10}.png`, i < 5)), tol: 8 }, ' of 24 frames differ.', 'B is 5 frames early', '"Left out":"1 ');
+  await says('Differences in every frame of a fade', 'frame-compare', { a: L.range(4, (i) => fade(i, `run/f${i + 10}.png`)), b: L.range(4, (i) => fade(i + 2, `run/f${i + 10}.png`, true)), tol: 8 }, 'frames differ.');
+
+  await says('A 128-bit register', 'bit-fields', { x: '0x000102030405060708090a0b0c0d0e0f', f: 'low 7:0\nhigh 127:120\nmid 64 8' }, '"Field":"low","Bits":"7:0","Value":"15 (0xf)"', '"Field":"mid","Bits":"71:64","Value":"7"');
+  await says('The zeros in front count', 'bit-fields', { x: '0x0000000000000001', f: 'last 0 1', top: true }, '"Value":"0"');
+  await refuses('129 bits', () => call('bit-fields', { x: `0x1${'0'.repeat(32)}`, f: 'a 0' }));
+  const said = (t) => call('project-check', { f: [put('p/a.txt', `${t}\n`)], skip: '', git: true, links: true, own: true, all: false, width: 0, words: '' }).then(words);
+  await is('An address, and what only looks like one', Promise.all(['peter@mailbox.test', 'Two.@o200.@vd.Three']).then(async ([a, b]) => `${/No problems/.test(await said(a))} ${/No problems/.test(await said(b))}`), 'false true');
+  const pair = { a: put('a.log', '[1.000] open C:\\Games\\My Game\\data\\a.bin\n[2.000] read /home/x/data/b.bin ok\n[3.000] rate 3/4\n'), b: put('b.log', '[1.000] open D:/other/data/a.bin\n[2.000] read data/b.bin ok\n[3.000] rate 3/4\n') };
+  await says('Logs from two folders', 'log-compare', { ...pair, short: true }, '✓ Both logs have the same events in the same order');
+  await says('Logs from two folders, paths count', 'log-compare', pair, '"Only in the first log":"2"');
+  const shares = (n) => [`Loaded (${n}/3)`, `Stage [${n}/4] done`, `lives=${n}/10`, `a=x,b=${n}/2`, `${n}MB/20MB`, `${n}0%/100%`, `moved -${n}/9`, `C:\\data\\level ${n}/10`, `[2026/0${n}/02] ok`, `at 1${n}/25/2026;`], counts = (n) => put(`${n}.log`, shares(n).map((l, i) => `[${i}.000] ${l}`).join('\n'));
+  await says('Shares in brackets and with units are no folders', 'log-compare', { a: counts(1), b: counts(2), short: true }, 'no event in common');
+  await says('Folders in brackets, after = and with spaces', 'log-compare', { a: put('a.log', '[1.000] open (data/b.bin)\n[2.000] file=D:\\Old (x86)\\my game\\a.bin, 3/4\n[3.000] /home/u/2026/01/c.bin\n[4.000] open C:\\Game 2\\01.bin'), b: put('b.log', '[1.000] open (E:/x/b.bin)\n[2.000] file=C:\\New\\a.bin, 3/4\n[3.000] logs/c.bin\n[4.000] open D:\\Other\\01.bin'), short: true }, '✓ Both logs have the same events');
+  await says('Fractions and dates are no folders', 'log-compare', { a: put('a.log', '[1.000] rate 3/4\n[2.000] on 2026/01/02, ok\n'), b: put('b.log', '[1.000] rate 1/4\n[2.000] on 2025/01/02, ok\n'), short: true }, '"Only in the first log":"2"');
+  await is('A long line of folders, in time', (async () => { const t = performance.now(), f = put('a.log', `[1.000] ${'a b/'.repeat(5e4)} ${'c:\\x y '.repeat(3e4)} ${'1/'.repeat(2e5)}1 \n`); await call('log-compare', { a: f, b: f, short: true }); return performance.now() - t < 3000; })(), true);
+
+  // What is new in the second file comes a hundred times: the patch holds it once.
+  const noise = (n, s) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) { s = (Math.imul(s, 1103515245) + 12345) | 0; b[i] = s >>> 24; } return b; }, one = noise(60000, 1), fresh1 = noise(700, 2);
+  const newer = new Uint8Array(await new Blob(L.range(100, (i) => [one.subarray(i * 500, i * 500 + 450), fresh1]).flat()).arrayBuffer()), patch = filesOf(await call('patch-make', { a: put('one.bin', new Blob([one])), b: put('two.bin', new Blob([newer])) }))[0];
+  await is('A patch holds a new piece once', patch.size < 3000 || patch.size, true);
+  await is('And gives back the new file', call('patch-apply', { f: put('one.bin', new Blob([one])), p: patch }).then(async (r) => L.hex(await L.bytesOf(filesOf(r)[0])) === L.hex(newer)), true);
+
+  // Two places more than 64 MB apart: no part of a patch can reach both, so a new part starts between them.
+  const wide = noise(7e7, 3), ends = new Uint8Array([...wide.subarray(0, 2e5), ...wide.subarray(69e6, 692e5)]); ends[3e5] ^= 1;
+  await is('A patch between far places', (async () => { const V = await import('/vcdiff.js'), ctx = { signal: new AbortController().signal, progress() {} }, f = L.file(wide, 'wide.bin'), p = await V.makePatch(f, L.file(ends, 'ends.bin'), ctx), r = await L.bytesOf(await V.applyPatch(f, p, ctx)); return p.size < 500 && r.length === ends.length && r.every((x, i) => x === ends[i]); })(), true);
+
+  /* ---------- sounds of games ---------- */
+  const { vag, riff } = await import('/game-sound.js'), block = (filter, shift, flag, ...n) => [filter * 16 + shift, flag, ...L.range(14, (i) => (n[i * 2] ?? 0) + (n[i * 2 + 1] ?? 0) * 16)];
+  const vagFile = (blocks, { rate = 22050, version = 0x20, size = blocks.length * 16 } = {}) => put('tune.vag', new Blob([bytes('VAGp', u32(version), u32(0), u32(size), u32(rate), new Uint8Array(12), 'step', new Uint8Array(12), blocks.flat())]));
+  const tune = vagFile([block(0, 0, 0, 7, 8, 1), block(1, 0, 6, 15), block(2, 4, 3, 1), block(0, 0, 7)]), ints = (s, from, n) => [...s.getChannelData(0).subarray(from, from + n)].map((x) => x * 32768).join();
+  await is('VAG sound', vag(tune).then((v) => [v.sound.length, v.sound.sampleRate, v.name, ints(v.sound, 0, 4), ints(v.sound, 28, 5), JSON.stringify(v.loops)].join(' ')), '84 22050 step 28672,-32768,4096,0 -4096,-3840,-3600,-3375,-3164 [{"start":28,"end":84}]');
+  await is('VAG to WAV keeps every sample', call('audio-converter', { f: [tune], as: 'wav' }).then(async (r) => { const b = new DataView(await filesOf(r)[0].arrayBuffer()), at = b.byteLength - 168; return [b.getUint32(24, true), ...L.range(4, (i) => b.getInt16(at + i * 2, true))].join(); }), '22050,28672,-32768,4096,0');
+  await is('A VAG file with 5,000 loops', vag(vagFile([block(0, 0, 6), ...L.range(5000, () => block(0, 0, 3))])).then((v) => v.loops.length), 100);
+  await is('The trimmer can play a VAG file', (async () => { const f = (await import('/registry.js')).tools.get('audio-trimmer').fields.s, r = await f.from({ f: tune }); return new TextDecoder().decode((await L.bytesOf(r.play)).subarray(0, 4)); })(), 'RIFF');
+  await says('Loop of a VAG file', 'audio-inspector', { f: tune }, 'PlayStation ADPCM', 'Mono', '"Start sample":"28","End sample":"84"');
+  for (const [name, f] of [['of the PS Vita', vagFile([block(0, 0, 0)], { version: 0x20001 })], ['without a rate', vagFile([block(0, 0, 0)], { rate: 0 })], ['without sound', vagFile([])], ['with two channels', vagFile(L.range(8, () => block(0, 0, 0)), { size: 64 })]]) await refuses(`VAG ${name}`, () => call('audio-inspector', { f }));
+  const le = (...l) => l.flatMap((n) => u32(n).reverse()), part = (id, ...d) => bytes(id, le(d.flat().length), d.flat()), at3 = (...l) => { const b = bytes('WAVE', ...l); return put('song.at3', new Blob([bytes('RIFF', le(b.length), b)])); };
+  const plus = part('fmt ', [0xfe, 0xff, 2, 0], le(44100, 8000), [0, 1, 0, 0, 34, 0, 0, 8], le(3), [0xbf, 0xaa, 0x23, 0xe9, 0x58, 0xcb, 0x71, 0x44, 0xa1, 0x19, 0xff, 0xfa, 1, 0xe4, 0xce, 0x62], Array(12).fill(0)), loop = (a, b) => part('smpl', le(0, 0, 22675, 60, 0, 0, 0, 1, 0, 0, 0, a, b, 0, 0));
+  await says('Loop of an AT3 file', 'audio-inspector', { f: at3(plus, part('fact', le(441000, 2000)), loop(46100, 442999), part('data', Array(64).fill(0))) }, 'ATRAC3+', 'Stereo', '64 kbit/s', '"Length":"00:10"', '"Start":"00:01","End":"00:10","Length":"00:09","Start sample":"44,100","End sample":"441,000","In the file":"46100 to 442999"');
+  await says('An AT3 file without a loop', 'audio-inspector', { f: at3(plus, part('fact', le(441000, 2000)), part('data', Array(64).fill(0))) }, 'no loop points');
+  await is('A sound file of nothing but empty parts', (async () => { const t = performance.now(); await riff(at3(...L.range(20000, () => part('x', [])))); return performance.now() - t < 3000; })(), true);
 
   return out;
 })();

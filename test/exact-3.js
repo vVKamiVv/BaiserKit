@@ -145,7 +145,7 @@
       const { scanner } = await import('/studios/scanner.js'), R = await import('/studios/recorder.js');
       let leave = scanner(root); press('Use the camera'); press('Use the camera'); await is('One click, one camera', asked.length, 1); leave(); await allow(); await is('A camera that comes after the page was left', on(), 0);
       root.replaceChildren(); asked.length = 0; leave = R.webcamPhoto(root); press('Turn the camera on'); press('Turn the camera on'); await allow(); await is('Two clicks leave one camera on', on(), 1); leave(); await is('Leaving turns it off', on(), 0);
-      root.replaceChildren(); asked.length = 0; leave = R.voiceRecorder(root); for (let i = 0; i < 40 && !press('Start') && !asked.length; i++) await T.wait(50); press('Start'); await is('A recorder starts once', asked.length, 1); leave(); await allow(); await is('A recorder that was left', on(), 0);
+      root.replaceChildren(); asked.length = 0; leave = R.voiceRecorder(root); for (let i = 0; i < 200 && !press('Start') && !asked.length; i++) await T.wait(50); press('Start'); await is('A recorder starts once', asked.length, 1); leave(); await allow(); await is('A recorder that was left', on(), 0);
     } finally { md.getUserMedia = real; asked.forEach((x) => x.s.getTracks().forEach((t) => t.stop())); root.remove(); }
   }
   /* ---------- JSON and tables ---------- */

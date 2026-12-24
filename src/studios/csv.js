@@ -3,7 +3,7 @@ import { btn, clamp, fail, file, h, handOn, num, range, regex, reEscape, save, s
 import { textOf } from '../bytes.js';
 import { accepts, dropZone } from '../form.js';
 import { chart } from '../views.js';
-import { chartOf, column, csvOf, FNS, KINDS, objects, parse, toNum, typed, unparse } from '../csv.js';
+import { chartOf, column, csvOf, FNS, KINDS, objects, parse, tabs, toNum, typed, unparse } from '../csv.js';
 
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 export function sortRows(rows, i, dir) {
@@ -29,8 +29,8 @@ export function csvStudio(root, { files = [] } = {}) {
   let t = null, past = [], name = 'table', sel = 0, page = 0, sort = null, q = '', filter = { c: 0, op: '', v: '' }, tab = 'column', ask = 0;
   const box = h('div', { class: 'studio' });
   root.append(box);
-  const load = async (text, n) => { try { const p = await parse(text, { all: true }); t = { cols: p.cols, rows: p.rows }; past = []; name = n; sel = 0; page = 0; sort = null; q = ''; filter = { c: 0, op: '', v: '' }; draw(); } catch (e) { start(e.message); } };
-  const read = async (list) => { const f = list.find((x) => accepts('.csv,.tsv,.txt', x)); if (f) { try { load(await textOf(f), f.name.replace(/\.\w+$/, '')); } catch (e) { start(e.message); } } else if (list.length) start('CSV Studio opens .csv, .tsv and .txt files.'); };
+  const load = async (text, n, delimiter) => { try { const p = await parse(text, { all: true, delimiter }); t = { cols: p.cols, rows: p.rows }; past = []; name = n; sel = 0; page = 0; sort = null; q = ''; filter = { c: 0, op: '', v: '' }; draw(); } catch (e) { start(e.message); } };
+  const read = async (list) => { const f = list.find((x) => accepts('.csv,.tsv,.txt', x)); if (f) { try { load(await textOf(f), f.name.replace(/\.\w+$/, ''), tabs(f.name)); } catch (e) { start(e.message); } } else if (list.length) start('CSV Studio opens .csv, .tsv and .txt files.'); };
   function start(err) {
     const ta = h('textarea', { placeholder: 'Or paste a table here', 'aria-label': 'Paste a table' });
     box.replaceChildren(...[err && h('div', { class: 'error' }, err), dropZone({ label: 'Drop a CSV or TSV file', accept: '.csv,.tsv,.txt', onfiles: read }), ta,
