@@ -39,6 +39,8 @@ module.exports = async (win) => {
   const make = (a, o = {}) => updater({ dir: a(), version: '9.9.1', from, quit() {}, ...o });
   const loaded = async (up) => { await up('load'); let s; await until(async () => { s = await up(); return !/loading|unpacking/.test(s.phase); }); return s; };
 
+  const says = (a) => { try { return readFileSync(a('started.txt'), 'utf8'); } catch { return ''; } }, started = (a) => until(() => says(a)); // the file is there a moment before its text
+
   try {
     const a = install('kit'), up = make(a);
     is('nothing is asked before the first question', (await up()).phase === 'idle' && !asked.length, asked);
@@ -62,7 +64,7 @@ module.exports = async (win) => {
     const running = () => { const p = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['pipe', 'ignore', 'ignore'] }); left.push(p); return p; };
     const p = running(), later = make(a, { pid: p.pid, quit: () => setTimeout(() => p.kill(), 300) });
     s = await later(); is('still ready after a new start', s.phase === 'ready' && s.to === '9.10.0' && !s.said, s);
-    await Promise.all([later('install'), later('install')]); await until(() => existsSync(a('started.txt'))); await wait(500);
+    await Promise.all([later('install'), later('install')]); await started(a); await wait(500);
     is('the new version is in place and started, once after a double click', readFileSync(a('started.txt'), 'utf8') === 'new' && readFileSync(a('resources', 'app.asar'), 'utf8') === 'new' && existsSync(a('locales', 'ja.pak')), readdirSync(a()));
     is('own files stay', readFileSync(a('holiday.jpg'), 'utf8') + readFileSync(a('resources', 'mine.txt'), 'utf8') === 'minemine', readdirSync(a()));
     const next = make(a, { version: '9.10.0' }); s = await next(); await until(() => !existsSync(a('.baiserkit-update')));
@@ -71,13 +73,13 @@ module.exports = async (win) => {
     // The same, but another program holds a file that is moved after some others.
     const b = install('held'), q = running(), up2 = make(b, { pid: q.pid, quit: () => q.kill() }), holds = spawn(b('BaiserKit.exe'), [b('resources', 'app.asar')], { windowsHide: true }); left.push(holds);
     await new Promise((ok) => { holds.stdout.once('data', ok); });
-    await up2('check'); await loaded(up2); await up2('install'); await until(() => existsSync(b('started.txt')));
-    is('a file in use: all is as before', readFileSync(b('started.txt'), 'utf8') === 'old' && readFileSync(b('BaiserKit.exe')).equals(old) && existsSync(b('kit.exe')) && !existsSync(b('locales', 'ja.pak')), readdirSync(b()));
+    await up2('check'); await loaded(up2); await up2('install'); await started(b);
+    is('a file in use: all is as before', says(b) === 'old' && readFileSync(b('BaiserKit.exe')).equals(old) && existsSync(b('kit.exe')) && !existsSync(b('locales', 'ja.pak')), [says(b), readFileSync(b('BaiserKit.exe')).equals(old), readdirSync(b())]);
     s = await make(b)(); is('and the next start says why', s.phase === 'ready' && s.bad && /still have version 9\.9\.1/.test(s.said) && /app\.asar/.test(s.said), s);
 
     // Windows won't start the new version, and later it is gone.
     const e = install('blocked'), r = running(), up3 = make(e, { pid: r.pid, quit: () => r.kill() });
-    await up3('check'); await loaded(up3); writeFileSync(e('.baiserkit-update', 'new', 'BaiserKit.exe'), 'not a program'); await up3('install'); await until(() => existsSync(e('started.txt')));
+    await up3('check'); await loaded(up3); writeFileSync(e('.baiserkit-update', 'new', 'BaiserKit.exe'), 'not a program'); await up3('install'); await started(e);
     s = await make(e)(); is('a new version that does not start: the old one comes back', readFileSync(e('started.txt'), 'utf8') === 'old' && readFileSync(e('resources', 'app.asar'), 'utf8') === 'old' && s.phase === 'ready' && s.bad && /still have version 9\.9\.1/.test(s.said), s);
     rmSync(e('.baiserkit-update', 'new', 'BaiserKit.exe')); s = await make(e)(); is('a new version that is gone is not offered', s.phase === 'idle' && !s.updated && !s.said, s);
 
