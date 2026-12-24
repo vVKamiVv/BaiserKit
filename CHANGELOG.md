@@ -23,6 +23,11 @@ features too.
     You can also save it as a project file (`.bkvideo`), which holds copies of all its videos, pictures and sounds.
 - **GIF Maker:** single pictures can have their own time, for example to hold the last one longer. You can also put text
   on the GIF, and choose fewer colours for a smaller file.
+- **Updates:** BaiserKit can now look for a new version and install it. At the bottom of the home page, click "Check now",
+  or tick "Look for a new version each time BaiserKit starts", which is off at first. Nothing is downloaded before you
+  click "Download". If the new version can't be put in place, you keep the old one. This is the only thing BaiserKit goes
+  online for. It asks GitHub, which sees your IP address, but nothing about you or your files. Version 0.1.1 and older
+  can't do this, so you have to download this version by hand.
 
 ### Fixed
 

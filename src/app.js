@@ -106,9 +106,9 @@ async function drawMenu(want) {
     btn(on ? 'Take it out of the right-click menu' : 'Add to the right-click menu', () => drawMenu(!on)));
 }
 // A new version stands at the top of the home page, the switch for it at the bottom. Only the packed app can update itself, so elsewhere there is no answer.
-let again;
+let again, drawn = 0;
 async function drawUpdates(what) {
-  const s = await window.desk?.update(what), news = $('news');
+  const s = await window.desk?.update(what), news = $('news'), mine = ++drawn;
   clearTimeout(again);
   if (s?.updated) toast(`BaiserKit is now version ${s.version}.`, 5000);
   if (!s || !news) return;
@@ -120,10 +120,11 @@ async function drawUpdates(what) {
     // Only the numbers change, so that "Stop" keeps the focus.
     if (news.dataset.phase === s.phase) { if (got !== null) { news.querySelector('progress').value = got; news.querySelector('small').textContent = `${size(s.got)} of ${size(s.size)}`; } return; }
   }
+  const notes = s.phase === 'found' && s.notes && await markdown(s.notes, true);
+  if (mine !== drawn) return; // a newer answer is on the page by now
   news.dataset.phase = shown ? s.phase : '';
   const at = document.activeElement?.closest('#news, #updates'), tag = document.activeElement?.tagName;
   const go = (label, act, main) => btn(label, () => drawUpdates(act), { class: main ? 'btn main' : 'btn' }), later = btn('Not now', () => { store.set('later', s.to); drawUpdates(); });
-  const notes = s.phase === 'found' && s.notes && await markdown(s.notes);
   news.replaceChildren(...(!shown ? [] : {
     found: () => [title(`Version ${s.to} is out`, `You have ${s.version}`), notes && h('div', { class: 'panel news', tabindex: 0, 'aria-label': "What's new", innerHTML: notes }), said, h('div', { class: 'bar' }, go(`Download (${size(s.size)})`, 'load', true), later)],
     loading: () => [title(`Downloading version ${s.to}`, size(s.size)), h('progress', { value: got, max: 1, 'aria-label': 'Download' }), h('div', { class: 'bar' }, go('Stop', 'stop'))],

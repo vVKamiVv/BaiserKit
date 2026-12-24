@@ -13,21 +13,24 @@ const BY_HAND = 'You can download the new version by hand from github.com/vVKami
 const TAR = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
 const GONE = { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }; // the program that put the new version in place may need a moment to end
 
+delete process.env.NODE_TLS_REJECT_UNAUTHORIZED; // set for another program, it would let anybody pass for GitHub here
+
 class Say extends Error {} // a message for the person in front of the app
 const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)), i = x.findIndex((n, k) => n !== y[k]); return i >= 0 && x[i] > y[i]; };
 
 // dir: the folder of BaiserKit.exe. The rest is for the test. Gives a function that takes one of the words below and answers with the state.
 module.exports = ({ dir, version, quit, from = GITHUB, pid = process.pid }) => {
   const home = path.join(dir, '.baiserkit-update'), at = (...p) => path.join(home, ...p);
-  let s = { version, phase: 'idle' }, found, stop, cleaned;
+  let s = { version, phase: 'idle' }, found, stop, cleaned, leaving;
+  const busy = () => s.phase === 'loading' || s.phase === 'unpacking';
 
   // What the last time left behind: a new version that waits, or the old one and other rubbish.
   const first = (async () => {
     const to = await readFile(at('ready'), 'utf8').catch(() => '');
-    if (newer(to, version)) {
+    if (newer(to, version) && existsSync(at('new', 'BaiserKit.exe'))) { // a virus scanner may have taken it away
       const why = await readFile(at('failed'), 'utf8').catch(() => '');
       s = { version, phase: 'ready', to, bad: !!why, said: why && `The update couldn't be installed, so you still have version ${version}. Another program may be using the files of BaiserKit. Close it and try again.\n${why}` };
-    } else { s.updated = existsSync(at('old')); cleaned = rm(home, GONE).catch(() => {}); }
+    } else { s.updated = !to && existsSync(at('old')); cleaned = rm(home, GONE).catch(() => {}); }
   })();
 
   async function ask(url, signal, hops = 5) {
@@ -39,10 +42,12 @@ module.exports = ({ dir, version, quit, from = GITHUB, pid = process.pid }) => {
   }
 
   async function check() {
-    if (s.phase === 'loading' || s.phase === 'unpacking') return;
+    if (busy()) return;
     let r, news;
     // Some virus scanners and company networks stand in between with a certificate that only Windows knows.
-    try { tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...tls.getCACertificates('system')]); r = await ask(from.api, AbortSignal.timeout(20000)); news = await r.json(); } catch { throw new Say("BaiserKit can't reach GitHub. Check your internet connection and try again."); }
+    try { tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...tls.getCACertificates('system')]); r = await ask(from.api, AbortSignal.timeout(20000)); news = await r.json(); } catch { r = null; }
+    if (busy()) return; // somebody clicked "Download" in the meantime
+    if (!r) throw new Say("BaiserKit can't reach GitHub. Check your internet connection and try again.");
     if (!r.ok) throw new Say(r.status === 403 || r.status === 429 ? 'GitHub has had too many requests from your internet connection. Try again in an hour.' : `GitHub can't answer right now (error ${r.status}). Try again later.`);
     const to = /^v(\d+\.\d+\.\d+)$/.exec(news?.tag_name)?.[1];
     if (s.phase === 'ready' && !(to && newer(to, s.to))) return;
@@ -72,7 +77,7 @@ module.exports = ({ dir, version, quit, from = GITHUB, pid = process.pid }) => {
       await promisify(execFile)(TAR, ['-x', '-f', 'new.zip', '-C', 'new', '--strip-components', '1'], { cwd: home, windowsHide: true, signal });
       if (!existsSync(at('new', 'BaiserKit.exe'))) throw new Say(`The download has no BaiserKit in it. ${BY_HAND}`);
       await copyFile(path.join(dir, 'kit.exe'), at('kit.exe'));
-      await rm(at('new.zip'));
+      await rm(at('new.zip'), GONE);
       signal.throwIfAborted();
       await writeFile(at('ready'), to); // last, so that half an update never counts
       s = { ...s, phase: 'ready' };
@@ -85,10 +90,14 @@ module.exports = ({ dir, version, quit, from = GITHUB, pid = process.pid }) => {
 
   // kit.exe waits until BaiserKit has ended, puts the new files in place and starts it again.
   async function install() {
-    await rm(at('failed'), { force: true });
-    const p = spawn(at('kit.exe'), ['--swap', String(pid)], { cwd: home, detached: true, stdio: 'ignore', windowsHide: true });
-    await once(p, 'spawn');
-    p.unref(); quit();
+    if (leaving) return; // a double click
+    leaving = true;
+    try {
+      await rm(at('failed'), { force: true });
+      const p = spawn(at('kit.exe'), ['--swap', String(pid)], { cwd: home, detached: true, stdio: 'ignore', windowsHide: true });
+      await once(p, 'spawn');
+      p.unref(); quit();
+    } catch (e) { leaving = false; throw e; }
   }
 
   const acts = new Map([['check', check], ['load', () => { if (s.phase === 'found') load(); }], ['stop', () => stop?.abort()], ['install', () => s.phase === 'ready' && install()]]);

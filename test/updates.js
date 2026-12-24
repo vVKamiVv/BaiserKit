@@ -16,7 +16,7 @@ module.exports = async (win) => {
   const is = (name, ok, got) => checks.push({ name: `Updates: ${name}`, ok: !!ok, got: JSON.stringify(got) });
   const csc = (out, ...src) => execFileSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', `/out:${out}`, ...src], { windowsHide: true });
   // Plays BaiserKit.exe: writes down that it was started. With a file, it keeps that one open instead, as a program that is still running does.
-  const play = (v) => { const f = at(`${v}.cs`); writeFileSync(f, `using System; using System.IO; class P { static void Main(string[] a) { if (a.Length > 0) { using (File.Open(a[0], FileMode.Open, FileAccess.Read, FileShare.Read)) { Console.WriteLine("open"); Console.ReadLine(); } } else File.WriteAllText(AppDomain.CurrentDomain.BaseDirectory + "started.txt", "${v}"); } }`); csc(at(`${v}.exe`), f); return readFileSync(at(`${v}.exe`)); };
+  const play = (v) => { const f = at(`${v}.cs`); writeFileSync(f, `using System; using System.IO; class P { static void Main(string[] a) { if (a.Length > 0) { using (File.Open(a[0], FileMode.Open, FileAccess.Read, FileShare.Read)) { Console.WriteLine("open"); Console.ReadLine(); } } else File.AppendAllText(AppDomain.CurrentDomain.BaseDirectory + "started.txt", "${v}"); } }`); csc(at(`${v}.exe`), f); return readFileSync(at(`${v}.exe`)); };
   const [old, fresh] = ['old', 'new'].map(play);
   csc(at('kit.exe'), path.join(__dirname, '..', 'build', 'kit.cs'));
 
@@ -25,10 +25,10 @@ module.exports = async (win) => {
 
   // GitHub sends a download on to another address, so this server does that too.
   const asked = [], digest = `sha256:${createHash('sha256').update(zip).digest('hex')}`;
-  let release, slow = false;
+  let release, slow = false, lag = 0;
   const web = http.createServer((q, r) => {
     asked.push(`${q.headers.host.split(':')[0]}${q.url} ${q.headers['user-agent']}`);
-    if (q.url === '/latest') r.writeHead(release.code ?? 200).end(JSON.stringify(release));
+    if (q.url === '/latest') setTimeout(() => r.writeHead(release.code ?? 200).end(JSON.stringify(release)), lag);
     else if (q.url === '/zip') r.writeHead(302, { location: '/real' }).end();
     else if (q.url === '/away') r.writeHead(302, { location: `http://localhost:${web.address().port}/real` }).end();
     else if (slow) { r.writeHead(200); r.write(zip.subarray(0, 1000)); } else r.writeHead(200).end(zip);
@@ -54,15 +54,16 @@ module.exports = async (win) => {
     out({ browser_download_url: `${host}/away` }); await up('check'); s = await loaded(up); is('sent to a foreign address', s.phase === 'found' && s.bad && !asked.some((x) => x.startsWith('localhost')), [s, asked]);
     slow = true; out(); await up('check'); await up('load'); await until(async () => (await up()).got === 1000); await up('stop'); await until(async () => (await up()).phase === 'found');
     s = await up(); await wait(100); is('stopped', s.phase === 'found' && !s.said && !existsSync(a('.baiserkit-update')), s); slow = false;
-    s = await loaded(up); is('downloaded and unpacked', s.phase === 'ready' && readdirSync(a('.baiserkit-update')).join() === 'kit.exe,new,ready' && readFileSync(a('BaiserKit.exe')).equals(old), s);
+    lag = 300; const late = up('check'); await wait(50); s = await loaded(up); await late; lag = 0;
+    is('downloaded and unpacked, while a check was still running', s.phase === 'ready' && (await up()).phase === 'ready' && readdirSync(a('.baiserkit-update')).join() === 'kit.exe,new,ready' && readFileSync(a('BaiserKit.exe')).equals(old), s);
     is('who asks', asked.every((x) => x.endsWith(' BaiserKit')), asked);
 
     // The window closes, and the new version is there. A program that ends when it hears so stands in for the window.
     const running = () => { const p = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['pipe', 'ignore', 'ignore'] }); left.push(p); return p; };
     const p = running(), later = make(a, { pid: p.pid, quit: () => setTimeout(() => p.kill(), 300) });
     s = await later(); is('still ready after a new start', s.phase === 'ready' && s.to === '9.10.0' && !s.said, s);
-    await later('install'); await until(() => existsSync(a('started.txt')));
-    is('the new version is in place and started', readFileSync(a('started.txt'), 'utf8') === 'new' && readFileSync(a('resources', 'app.asar'), 'utf8') === 'new' && existsSync(a('locales', '日本.pak')), readdirSync(a()));
+    await Promise.all([later('install'), later('install')]); await until(() => existsSync(a('started.txt'))); await wait(500);
+    is('the new version is in place and started, once after a double click', readFileSync(a('started.txt'), 'utf8') === 'new' && readFileSync(a('resources', 'app.asar'), 'utf8') === 'new' && existsSync(a('locales', '日本.pak')), readdirSync(a()));
     is('own files stay', readFileSync(a('holiday.jpg'), 'utf8') + readFileSync(a('resources', 'mine.txt'), 'utf8') === 'minemine', readdirSync(a()));
     const next = make(a, { version: '9.10.0' }); s = await next(); await until(() => !existsSync(a('.baiserkit-update')));
     is('it says so once and tidies up', s.updated && !(await next()).updated && !existsSync(a('.baiserkit-update')), s);
@@ -73,6 +74,12 @@ module.exports = async (win) => {
     await up2('check'); await loaded(up2); await up2('install'); await until(() => existsSync(b('started.txt')));
     is('a file in use: all is as before', readFileSync(b('started.txt'), 'utf8') === 'old' && readFileSync(b('BaiserKit.exe')).equals(old) && existsSync(b('kit.exe')) && !existsSync(b('locales', '日本.pak')), readdirSync(b()));
     s = await make(b)(); is('and the next start says why', s.phase === 'ready' && s.bad && /still have version 9\.9\.1/.test(s.said) && /app\.asar/.test(s.said), s);
+
+    // Windows won't start the new version, and later it is gone.
+    const e = install('blocked'), r = running(), up3 = make(e, { pid: r.pid, quit: () => r.kill() });
+    await up3('check'); await loaded(up3); writeFileSync(e('.baiserkit-update', 'new', 'BaiserKit.exe'), 'not a program'); await up3('install'); await until(() => existsSync(e('started.txt')));
+    s = await make(e)(); is('a new version that does not start: the old one comes back', readFileSync(e('started.txt'), 'utf8') === 'old' && readFileSync(e('resources', 'app.asar'), 'utf8') === 'old' && s.phase === 'ready' && s.bad && /still have version 9\.9\.1/.test(s.said), s);
+    rmSync(e('.baiserkit-update', 'new', 'BaiserKit.exe')); s = await make(e)(); is('a new version that is gone is not offered', s.phase === 'idle' && !s.updated && !s.said, s);
 
     // The home page, with this updater in place of the one that only the packed app has.
     const run = (code) => win.webContents.executeJavaScript(code, true), c = install('page'), page = make(c), text = (id) => run(`document.getElementById('${id}').innerText`), click = (label) => run(`[...document.querySelectorAll('#news button, #updates button')].find((b) => b.textContent.startsWith('${label}')).click()`);

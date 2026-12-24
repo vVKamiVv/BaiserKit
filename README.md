@@ -1,11 +1,11 @@
 <h1 align="center">ベーゼ BaiserKit</h1>
 
-<p align="center"><b>584 tools for your files in one Windows app that never goes online.</b></p>
+<p align="center"><b>584 tools for your files in one Windows app. None of them can go online.</b></p>
 
 <p align="center">
   <img alt="Tools: 584" src="https://img.shields.io/badge/tools-584-e5c07b?style=flat-square&labelColor=0b0e1a">
   <img alt="System: Windows" src="https://img.shields.io/badge/system-Windows-d92b6b?style=flat-square&labelColor=0b0e1a">
-  <img alt="Network: off" src="https://img.shields.io/badge/network-off-e5c07b?style=flat-square&labelColor=0b0e1a">
+  <img alt="Network: only for updates" src="https://img.shields.io/badge/network-only_for_updates-e5c07b?style=flat-square&labelColor=0b0e1a">
   <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-d92b6b?style=flat-square&labelColor=0b0e1a">
 </p>
 
@@ -14,8 +14,9 @@
 </p>
 
 BaiserKit converts, edits, checks and repairs files: pictures, PDFs, tables, code, text, sound and video. Everything
-runs on your own PC. There is no account and no advertising. The app blocks all of its own internet connections, so it
-can't send your files anywhere.
+runs on your own PC. There is no account and no advertising. The tools can't go online, so they can't send your files
+anywhere. BaiserKit goes online only to look for a new version of itself and download it, and only if you tell it to. See
+[Updating and moving](#updating-and-moving).
 
 ## What it does
 
@@ -107,14 +108,39 @@ Before that, you can check that your ZIP is the same file as the one on the rele
 
 ### Updating and moving
 
-BaiserKit never goes online, so it can't tell you about a new version or update itself. To update, download the new ZIP
-from the same page, unpack it and use the new folder. You can then delete the old one.
+BaiserKit can look for a new version and install it. This isn't in version 0.1.1 or older. The first version that has it
+isn't out yet, and you will have to download that one by hand.
+
+To update by hand, follow the steps under [Get it](#get-it) again and use the new folder. You can then delete the old one.
+
+To let BaiserKit do it:
+
+1. Go to **Updates** at the bottom of the home page and click **Check now**. You can also tick **Look for a new version
+   each time BaiserKit starts**. The box is empty at first, so BaiserKit doesn't look until you tell it to.
+2. If there is a new version, it appears near the top of the home page, with a list of what changed. Click **Download**.
+   Nothing is downloaded before that. **Not now** hides the new version, and **Check now** shows it again.
+3. BaiserKit downloads the file, compares it with the checksum on GitHub and unpacks it. Then click **Restart and
+   update**. BaiserKit closes and opens again as the new version.
+
+The new files go into the same folder, so your shortcuts to BaiserKit keep working. Your own files in that folder stay.
+The folder keeps its name too, so the number in it may be an older one.
+
+If another program is using one of BaiserKit's files, the update can't be installed. BaiserKit then puts all the old files
+back, opens the old version and tells you why on the home page. Close the other program and click **Restart and update**
+again.
+
+An update needs about 870 MB of free space for a short time, and BaiserKit must be allowed to save files in its own
+folder. If either is missing, BaiserKit tells you. You can then free some space, or update by hand.
+
+This is the only thing BaiserKit goes online for. It asks GitHub, the website where you downloaded it. GitHub sees your
+IP address, as with any download, but nothing about you or your files.
 
 Your favourites, recipes and settings stay when you update or move the app, and so does your last edit in the Video
 Editor. BaiserKit keeps them all in another folder, `%APPDATA%\BaiserKit`.
 
-If you use the entry in the right-click menu, add it again after updating or moving, because it points to the old place.
-The button is at the bottom of the home page.
+If you use the entry in the right-click menu, add it again after you move the app or update by hand into a new folder,
+because it points to the old place. The button is at the bottom of the home page. After **Restart and update**, the entry
+still works.
 
 ## Command line
 
@@ -178,13 +204,14 @@ because fewer parts of the test run at once. GitHub runs the same tests on Windo
 
 | Place | What it holds |
 |---|---|
-| `main.js`, `preload.cjs` | The window, and the rules that block the network |
+| `main.js`, `preload.cjs` | The window, and the rules that keep the tools offline |
+| `updater.js` | Finds, downloads and unpacks a new version. This is the only part that goes online |
 | `cli.js`, `disk.js` | The command line, and files handed to the app |
 | `src/app.js`, `src/form.js` | Home page, search and favourites, and the form that most tools use |
 | `src/tools/` | The tools, one file for each category or subject |
 | `src/studios/` | Tools with a screen of their own |
 | `test/` | The tests, and the list of all tools |
-| `build/` | The icon and the licence texts that ship with the app, `kit.cs` (the source of `kit.exe`, which runs typed commands), and the scripts that finish a build and pack a release |
+| `build/` | The icon and the licence texts that ship with the app, `kit.cs` (the source of `kit.exe`, which runs typed commands and puts the files of an update in place), and the scripts that finish a build and pack a release |
 | `.github/workflows/windows.yml` | The tests that GitHub runs on Windows |
 
 </details>

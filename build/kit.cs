@@ -21,23 +21,26 @@ static class Kit {
   }
 
   // updater.js starts a copy of this program in the folder .baiserkit-update. Once BaiserKit has ended, each file of the new version takes the place of the old one, and BaiserKit starts again.
-  // Files change places by renaming, which is quick and needs no space. If one is in use, all go back. Whatever else is in the folder of BaiserKit stays.
+  // Files change places by renaming, which is quick and needs no space. If one is in use, or Windows won't start the new version, all go back. Whatever else is in the folder of BaiserKit stays.
   // shortcut: a power cut in the split second of the renaming leaves half of each version, with the old files in "old". Worth a repair at the next start if it ever happens.
   static void Swap(string here, int id) {
-    string app = Path.GetDirectoryName(here), fresh = Path.Combine(here, "new"), old = Path.Combine(here, "old");
+    string app = Path.GetDirectoryName(here), fresh = Path.Combine(here, "new"), old = Path.Combine(here, "old"), ready = Path.Combine(here, "ready"), version = File.ReadAllText(ready);
     Stack<string[]> done = new Stack<string[]>();
     try {
       try { using (Process p = Process.GetProcessById(id)) if (!p.WaitForExit(60000)) throw new IOException("BaiserKit is still open."); } catch (ArgumentException) { /* it has ended */ }
       string[] names = Array.ConvertAll(Directory.GetFiles(fresh, "*", SearchOption.AllDirectories), f => f.Substring(fresh.Length + 1));
       foreach (string n in names) if (File.Exists(Path.Combine(app, n))) Move(Path.Combine(app, n), Path.Combine(old, n), done);
       foreach (string n in names) Move(Path.Combine(fresh, n), Path.Combine(app, n), done);
-      File.Delete(Path.Combine(here, "ready"));
+      File.Delete(ready);
+      Start(app);
     } catch (Exception e) {
       while (done.Count > 0) { string[] m = done.Pop(); try { Move(m[1], m[0], null); } catch (Exception) { /* the others still have to go back */ } }
       File.WriteAllText(Path.Combine(here, "failed"), e.Message);
+      File.WriteAllText(ready, version);
+      Start(app);
     }
-    Process.Start(new ProcessStartInfo(Path.Combine(app, "BaiserKit.exe")) { UseShellExecute = false, WorkingDirectory = app });
   }
+  static void Start(string app) { Process.Start(new ProcessStartInfo(Path.Combine(app, "BaiserKit.exe")) { UseShellExecute = false, WorkingDirectory = app }); }
 
   // The last helpers of BaiserKit, or a virus scanner, may hold a file for some seconds.
   static void Move(string from, string to, Stack<string[]> done) {

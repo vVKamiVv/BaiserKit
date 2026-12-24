@@ -143,9 +143,9 @@ ipcMain.handle('menu', fromKit(async (on) => {
   return reg('query', `${PLACES[0]}\\command`, '/f', COMMAND, '/d', '/e').then(() => true, () => false);
 }));
 
-// Only the packed app can replace itself. Made at the first question, because it tidies up, which a second start of the app must not do.
+// Only the packed app can replace itself. Made at the first question, because it tidies up: neither a second start of the app nor a command may take away what a window is downloading.
 let updates;
-ipcMain.handle('update', fromKit((what) => (app.isPackaged ? (updates ??= updater({ dir: path.dirname(process.execPath), version: app.getVersion(), quit: () => app.quit() }))(what) : null)));
+ipcMain.handle('update', fromKit((what) => (app.isPackaged && !CLI ? (updates ??= updater({ dir: path.dirname(process.execPath), version: app.getVersion(), quit: () => app.quit() }))(what) : null)));
 
 // Files that Windows starts the app with: from the right-click menu, or dropped on BaiserKit.exe.
 const given = SMOKE || CLI ? [] : process.argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-') && existsSync(a)).map((a) => path.resolve(a));
