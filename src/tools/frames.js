@@ -1,6 +1,6 @@
 // Runs of numbered frames, as emulators and game ports write them: comparing two runs, and finding flicker. Imported by app.js.
 import { check, code, group, IMG, many, note, numb, parts, pick, rects, rows, slide } from '../registry.js';
-import { bad, base, btn, canvas, encode, ext, fail, file, g2d, h, loadImage, num, scaled, tick } from '../lib.js';
+import { bad, base, btn, canvas, encode, ext, fail, file, g2d, h, loadImage, num, range, scaled, tick } from '../lib.js';
 import { boxPx, paintText } from '../fx.js';
 import { unparse } from '../csv.js';
 
@@ -203,29 +203,81 @@ tool('frame-compare', 'Frame Compare', 'Two pictures or two runs of frames: what
 }, { go: 'Compare', layout: 'stack', tags: 'diff emulator port screenshots ppm offset lag regression heat map' });
 
 /* ---------- flicker ---------- */
-tool('flicker-finder', 'Flicker Finder', 'Finds things in a run of frames that change for a moment and then change back', {
-  a: FRAMES('Drop the frames', { min: 3 }), tol: slide('A change counts from', 24, 1, 200, 1, { hint: 'Per colour channel, from 0 to 255.' }), least: numb('Smallest flicker (pixels)', 60, { min: 1, step: 1 }), long: numb('Longest flicker (frames)', 1, { min: 1, max: 60, step: 1 }), ...AREAS,
-}, async (v, ctx) => {
-  const F = inOrder(v.a), maskAt = maskFor(v), hits = [], far = (s, t, k) => Math.max(Math.abs(s[k] - t[k]), Math.abs(s[k + 1] - t[k + 1]), Math.abs(s[k + 2] - t[k + 2]));
-  // Three different pictures in a row. A repeated frame only makes the last one longer.
-  let before = null, odd = null, last = null, news = 0, wide = 0;
-  for (const [i, f] of F.entries()) {
-    if (ctx.signal.aborted) return null;
-    ctx.progress(i / F.length, `${f.name} (${i + 1} of ${F.length})`); await tick();
-    const p = await read(f), mask = maskAt(p);
-    if (last && !differ(p, last, mask, 0)) { last.long++; continue; }
-    news++; before = odd; odd = last; last = Object.assign(p, { at: i, long: 1 });
-    if (!before || odd.long > v.long || [before, odd].some((q) => q.w !== p.w || q.h !== p.h)) continue;
-    let n = 0, x0 = p.w, y0 = p.h, x1 = -1, y1 = -1;
-    // Back means: closer to the first picture than a quarter of what counts as a change.
-    for (let q = 0, k = 0; k < p.d.length; q++, k += 4) if ((!mask || mask[q]) && far(p.d, odd.d, k) >= v.tol && far(odd.d, before.d, k) >= v.tol && far(p.d, before.d, k) < v.tol / 4) { n++; const x = q % p.w, y = (q - x) / p.w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    if (n < v.least) continue;
-    const hit = { f: F[odd.at], long: odd.long, n, box: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } }; hits.push(hit); if (hit.box.w * hit.box.h * 2 > p.w * p.h) wide++;
-    if (hits.length > 40) continue; // shortcut: pictures for the first 40 only; the table and the CSV have all of them.
-    const x = Math.max(0, x0 - 12), y = Math.max(0, y0 - 12); hit.pics = [before, odd, p].map((s) => { const o = canvas(Math.min(p.w, x1 + 13) - x, Math.min(p.h, y1 + 13) - y); o.getContext('2d').drawImage(s.c, -x, -y); return o; });
+const TILES = { x: 50, y: 30 };
+const tileOf = (q, p) => { const x = q % p.w, y = (q - x) / p.w; return Math.floor((y * TILES.y) / p.h) * TILES.x + Math.floor((x * TILES.x) / p.w); };
+// The picture in tiles: how much of each one is in this list of pixels, from 0 to 1.
+const shares = (list, p) => { const t = new Float32Array(TILES.x * TILES.y), one = t.length / (p.w * p.h); for (const q of list) t[tileOf(q, p)] += one; return t; };
+// The biggest value of each tile and the ones around it.
+const around = (t) => t.map((_, i) => { const x = i % TILES.x, y = (i - x) / TILES.x; let m = 0; for (let r = Math.max(0, y - 1); r <= Math.min(TILES.y - 1, y + 1); r++) for (let c = Math.max(0, x - 1); c <= Math.min(TILES.x - 1, x + 1); c++) m = Math.max(m, t[r * TILES.x + c]); return m; });
+// Does the colour that pixel q has in p also come or go in these pictures of the other run, in the same place or up to 3 pixels away? In wide pictures the steps are longer.
+// A colour that is always there does not count: it is what shows when something in front of it vanishes.
+function passes(near, p, q, tol) {
+  const { w, h: high } = near[0], x = q % p.w, cx = Math.floor((x * w) / p.w), cy = Math.floor((((q - x) / p.w) * high) / p.h), step = Math.max(1, Math.round(w / 400)), k = q * 4;
+  for (let r = Math.max(cy % step, cy - 3 * step); r <= cy + 3 * step && r < high; r += step) for (let c = Math.max(cx % step, cx - 3 * step); c <= cx + 3 * step && c < w; c += step) {
+    const m = (r * w + c) * 4; let there = 0;
+    for (const { d } of near) if (Math.abs(p.d[k] - d[m]) < tol && Math.abs(p.d[k + 1] - d[m + 1]) < tol && Math.abs(p.d[k + 2] - d[m + 2]) < tol) there++;
+    if (there && there < near.length) return true;
   }
-  const facts = { Flickers: num(hits.length), Frames: num(F.length), 'New pictures': num(news) };
-  if (!hits.length) return parts(note('✓ No flicker found.'), facts);
+  return false;
+}
+tool('flicker-finder', 'Flicker Finder', 'Finds things in a run of frames that change for a moment and then change back', {
+  a: FRAMES('Drop the frames', { min: 3 }), b: FRAMES('Drop the same moment from another run (optional)', { optional: true, hint: 'What changes for a moment there too is left out. This helps when the camera moves. It works best if both runs have the same frame rate.' }),
+  tol: slide('A change counts from', 24, 1, 200, 1, { hint: 'Per colour channel, from 0 to 255.' }), least: numb('Smallest flicker (pixels)', 60, { min: 1, step: 1 }), long: numb('Longest flicker (frames)', 1, { min: 1, max: 60, step: 1 }), ...AREAS,
+}, async (v, ctx) => {
+  const F = inOrder(v.a), B = inOrder(v.b), maskAt = maskFor(v), hits = [], far = (s, t, k) => Math.max(Math.abs(s[k] - t[k]), Math.abs(s[k + 1] - t[k + 1]), Math.abs(s[k + 2] - t[k + 2])), steps = B.length + F.length * (B.length ? 2 : 1);
+  let done = 0, wide = 0, same = 0;
+  const step = async (f) => { ctx.progress(done / steps, `${f.name} (${++done} of ${steps})`); await tick(); return !ctx.signal.aborted; };
+  // Three different pictures in a row, and the pixels that change and change back. A repeated frame only makes the last picture longer.
+  const scan = async (list, long, found, each) => {
+    let before = null, odd = null, last = null; const news = new Set();
+    for (const [i, f] of list.entries()) {
+      if (!(await step(f))) return null;
+      const p = await read(f), mask = maskAt(p), l = []; each?.(p);
+      if (last && !differ(p, last, mask, 0)) { last.long++; continue; }
+      news.add(i); before = odd; odd = last; last = Object.assign(p, { at: i, long: 1 });
+      if (!before || odd.long > long || [before, odd].some((q) => q.w !== p.w || q.h !== p.h)) continue;
+      // Back means: closer to the first picture than a quarter of what counts as a change.
+      for (let q = 0, k = 0; k < p.d.length; q++, k += 4) if ((!mask || mask[q]) && far(p.d, odd.d, k) >= v.tol && far(odd.d, before.d, k) >= v.tol && far(p.d, before.d, k) < v.tol / 4) l.push(q);
+      await found(l, before, odd, p);
+    }
+    return news;
+  };
+  const other = []; let to = null, fresh = null;
+  if (B.length) {
+    const tiny = [], small = [];
+    // shortcut: up to four times as many frames for a picture, enough for 15 against 60 per second.
+    fresh = await scan(B, 4 * v.long, (l, _, odd, p) => { other.push({ from: odd.at, to: odd.at + odd.long - 1, t: around(shares(l, p)) }); }, (p) => small.push(shrink(p)));
+    if (!fresh) return null;
+    for (const f of F) { if (!(await step(f))) return null; tiny.push(shrink(await read(f))); }
+    // One frame can be nearest to a wrong one when little moves, so each takes the middle offset of the frames around it.
+    const home = partners(F, B), near = align(tiny, small, home, 24, maskOf(SMALL.w, SMALL.h, v));
+    to = home.map((h, i) => { const l = range(31, (k) => i - 15 + k).filter((k) => near[k] >= 0).map((k) => near[k] - home[k]).sort((x, y) => x - y), j = h + l[l.length >> 1], real = Math.min(Math.max(j, 0), B.length - 1); return h >= 0 && Math.abs(j - real) <= 2 ? real : -1; });
+  }
+  const kept = new Map(), frameB = async (j) => { if (!kept.has(j)) { if (kept.size > 7) kept.delete(kept.keys().next().value); kept.set(j, await read(B[j])); } return kept.get(j); };
+  // Without the tiles that flicker about as much in the other run: a turning camera makes thin things flicker in every run.
+  // Where the other run repeats a picture, a thin thing can pass between two of its pictures, so there the colours that come and go near it count too.
+  const own = async (l, odd) => {
+    const j = to[odd.at], five = range(5, (k) => j - 2 + k).filter((i) => B[i]); let left = l;
+    if (five.some((i) => !fresh.has(i))) {
+      const near = [await frameB(j)]; for (const i of five) if (i !== j) { const o = await frameB(i); if (o.w === near[0].w && o.h === near[0].h) near.push(o); }
+      left = [];
+      for (const [n, q] of l.entries()) { if (n % 2e5 === 0) await tick(); if (ctx.signal.aborted) break; if (!passes(near, odd, q, v.tol)) left.push(q); }
+    }
+    const t = shares(left, odd), there = other.filter((o) => o.from <= j + 2 && o.to >= j - 2), usual = t.map((_, i) => Math.max(0, ...there.map((o) => o.t[i])));
+    return left.filter((q) => { const i = tileOf(q, odd); return t[i] > usual[i] + Math.min(0.2, 4 * usual[i]); });
+  };
+  const news = await scan(F, v.long, async (all, before, odd, p) => {
+    if (all.length < v.least) return;
+    const l = to?.[odd.at] >= 0 ? await own(all, odd) : all, n = l.length;
+    if (n < v.least) { same++; return; }
+    let x0 = p.w, y0 = p.h, x1 = -1, y1 = -1; for (const q of l) { const x = q % p.w, y = (q - x) / p.w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const hit = { f: F[odd.at], long: odd.long, n, box: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } }; hits.push(hit); if (hit.box.w * hit.box.h * 2 > p.w * p.h) wide++;
+    if (hits.length > 40) return; // shortcut: pictures for the first 40 only; the table and the CSV have all of them.
+    const x = Math.max(0, x0 - 12), y = Math.max(0, y0 - 12); hit.pics = [before, odd, p].map((s) => { const o = canvas(Math.min(p.w, x1 + 13) - x, Math.min(p.h, y1 + 13) - y); o.getContext('2d').drawImage(s.c, -x, -y); return o; });
+  });
+  if (!news) return null;
+  const alone = to?.filter((j) => j < 0).length, facts = { Flickers: num(hits.length), ...(to ? { 'Left out, the other run looks alike': num(same) } : {}), Frames: num(F.length), 'New pictures': num(news.size), ...(alone ? { 'Frames without a partner': num(alone) } : {}) };
+  if (!hits.length) return parts(same ? 'No flicker found, apart from the moments where the other run looks alike. A small flicker can hide in those.' : note('✓ No flicker found.'), facts);
   const pics = []; for (const x of hits.filter((y) => y.pics).sort((a, b) => b.n - a.n).slice(0, 12)) pics.push(await encode(sheet([{ text: `${label(x.f)} · ${num(x.n)} pixels in ${area(x.box)}`, pics: x.pics }], ['BEFORE', 'FLICKER', 'AFTER']), 'png', 100, `flicker-${label(x.f)}`));
-  return parts(wide > 2 && wide * 4 > news ? 'Many frames change all over the picture, so the scene itself is probably moving. Raise "Smallest flicker", or check only one area.' : null, facts, rows(hits.map((x) => ({ Frame: label(x.f), 'Frames long': x.long, Pixels: x.n, Area: area(x.box) }))), [...pics, file(await unparse([['frame', 'frames_long', 'pixels', 'x', 'y', 'width', 'height'], ...hits.map((x) => [x.f.name, x.long, x.n, x.box.x, x.box.y, x.box.w, x.box.h])]), 'flicker.csv')]);
+  return parts(wide > 2 && wide * 4 > news.size ? `Many frames change all over the picture, so the scene itself is probably moving. Raise "Smallest flicker"${to ? ' or check only one area.' : ', check only one area, or add the same moment from another run.'}` : null, facts, rows(hits.map((x) => ({ Frame: label(x.f), 'Frames long': x.long, Pixels: x.n, Area: area(x.box) }))), [...pics, file(await unparse([['frame', 'frames_long', 'pixels', 'x', 'y', 'width', 'height'], ...hits.map((x) => [x.f.name, x.long, x.n, x.box.x, x.box.y, x.box.w, x.box.h])]), 'flicker.csv')]);
 }, { go: 'Find flicker', layout: 'stack', tags: 'blink glitch emulator port screenshots ppm' });

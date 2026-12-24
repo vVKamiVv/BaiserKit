@@ -4,6 +4,14 @@ import { text as field } from './registry.js';
 
 /* ---------- encodings ---------- */
 export const ENCODINGS = [['utf-8', 'UTF-8'], ['shift_jis', 'Shift-JIS'], ['euc-jp', 'EUC-JP'], ['utf-16le', 'UTF-16 LE'], ['utf-16be', 'UTF-16 BE'], ['windows-1252', 'Western (Windows-1252)']];
+export const ORDER = [['le', 'Little-endian (PC, PSP, 3DS)'], ['be', 'Big-endian (PS3, Wii, network)']];
+// A float as its shortest text that still means the same bits.
+export const short = (n, bits) => {
+  if (!Number.isFinite(n) || bits === 64) return String(n);
+  const d = new DataView(new ArrayBuffer(2)), same = (x) => (bits === 32 ? Math.fround(x) === n : (d.setFloat16(0, x), d.getFloat16(0) === n));
+  for (let p = 1; p < 10; p++) if (same(+n.toPrecision(p))) return String(+n.toPrecision(p));
+  return String(n);
+};
 export const encodingName = (e) => ENCODINGS.find(([x]) => x === e)?.[1] ?? e;
 // The two code pages of old DOS and ZIP programs, which no browser knows.
 const DOS = {

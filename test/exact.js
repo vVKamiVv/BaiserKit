@@ -193,6 +193,18 @@
   await says('Strip of new and repeated frames', 'frame-compare', { a: runA, b: half }, 'A f000  ####################', 'B g000  #.#.#.#.#.#.#.#.#.#.');
   const flash = (g) => { g.fillStyle = '#ff0000'; g.fillRect(60, 30, 10, 10); };
   await says('A flicker is found', 'flicker-finder', { a: L.range(12, (i) => frame(`f${pad(i)}`, 2 * i, i === 7 ? flash : null)) }, '"Flickers":"1"', '"Frame":"f007"', '60, 30 · 10 × 10');
+  // A thin line that moves on by 3 pixels in each frame flickers everywhere, and so it does in a run at half the frame rate.
+  const line = (name, i, extra) => frame(name, 2 * i, (g) => { g.fillStyle = '#ffffff'; g.fillRect(i * 3, 0, 1, 45); extra?.(g); }), moving = L.range(16, (i) => line(`f${pad(i)}`, i, i === 7 ? flash : null)), slow = L.range(16, (i) => line(`g${pad(i)}`, i - (i % 2)));
+  await says('A thin line that moves', 'flicker-finder', { a: moving, least: 30 }, '"Flickers":"14"');
+  await says('A flicker that the other run does not have', 'flicker-finder', { a: moving, b: slow, least: 30 }, '"Flickers":"1"', '"Left out, the other run looks alike":"13"', '"Frame":"f007"', '60, 30 · 10 × 10');
+  await says('Both runs flicker', 'flicker-finder', { a: moving, b: moving, least: 30 }, 'No flicker found, apart from the moments where the other run looks alike');
+  // Thin letters that vanish for one frame, with a box that moves in both runs. At half the frame rate too.
+  const letters = (name, i, gone) => frame(name, 2 * i, (g) => { g.fillStyle = '#ffffff'; if (!gone) for (let k = 0; k < 6; k++) g.fillRect(10 + k * 8, 30, 3, 9); }), hud = L.range(16, (i) => letters(`f${pad(i)}`, i, i === 9));
+  for (const rate of [1, 2]) await says('Letters that vanish for one frame', 'flicker-finder', { a: hud, b: L.range(16, (i) => letters(`g${pad(i)}`, i - (i % rate))) }, '"Flickers":"1"', '"Frame":"f009"', '"Pixels":162');
+  // One pixel that flickers in both runs does not hide a flicker beside it.
+  const speck = (name, i, bad) => { const c = L.canvas(960, 540, '#808080'), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(i * 20, 10, 12, 12); if (i === 4) { g.fillRect(500, 300, 1, 1); if (bad) g.fillRect(502, 300, 8, 8); } return L.encode(c, 'png', 100, name); };
+  const [specks, others] = await Promise.all([true, false].map((bad) => Promise.all(L.range(8, (i) => speck(`f${pad(i)}`, i, bad)))));
+  await says('A flicker beside a pixel that always flickers', 'flicker-finder', { a: specks, b: others }, '"Flickers":"1"', '"Frame":"f004"', '"Pixels":65');
   await says('Things that stay are no flicker', 'flicker-finder', { a: L.range(12, (i) => frame(`f${pad(i)}`, 2 * i, i > 6 ? flash : null)) }, 'No flicker found');
   const put = (path, body) => { const f = L.file(body, path.split('/').pop()); f.path = path; return f; }, abcSum = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', nil = '0'.repeat(64);
   const release = [put('rel/a.exe', 'abc'), put('rel/a.exe.sig', 'SIG\n'), put('rel/b.zip', 'abc'), put('rel/new.txt', 'x'), put('rel/latest.json', JSON.stringify({ platforms: { w: { url: 'https://example.org/v1/a.exe', signature: 'SIG' }, m: { url: 'https://example.org/v1/a.dmg', signature: '' } } }))];
@@ -215,6 +227,12 @@
   await is('A part of a file', call('byte-cutter', { f: bin, from: '0x10', n: '4' }).then(async (r) => (await L.bytesOf(filesOf(r)[0])).join()), sj.join());
   await refuses('A part past the end', () => call('byte-cutter', { f: bin, from: '18', n: '4' }));
   await is('C array and back', call('c-array', { f: bin }).then(async (r) => call('c-array', { mode: 'from', s: flat(r)[0] })).then(async (r) => (await L.bytesOf(filesOf(r)[0])).join()), (await L.bytesOf(bin)).join());
+  const dump = (le, ...n) => { const d = new DataView(new ArrayBuffer(n.length * 4)); n.forEach((x, i) => (typeof x === 'string' ? d.setFloat32(i * 4, +x, le) : d.setUint32(i * 4, x, le))); return d.buffer; }, by = 'words', dumps = [L.file(dump(true, '0', 0x08001000, 5, 0, 0xffffffff), 'a'), L.file(dump(true, '1.5', 0x08002000, 5, 0x08003000, 7), 'b')];
+  await says('A changed float in a memory dump', 'file-compare', { a: dumps[0], b: dumps[1], by }, '"Changed numbers":"4"', '"Offset":"0x00000000","Before":"0 (0x00000000)","After":"1069547520 (0x3fc00000)","Float before":"0","Float after":"1.5"', '"Before":"-1 (0xffffffff)","After":"7 (0x00000007)"');
+  await says('Without the addresses', 'file-compare', { a: dumps[0], b: dumps[1], by, skip: '0x08000000 - 0x0a000000', base: '0x100000' }, '"Changed numbers":"2"', '"Left out, in the range":"2"', '"Address":"0x00100010"');
+  await says('Big-endian, and one file is longer', 'file-compare', { a: L.file(dump(false, '0.1', 1), 'a'), b: L.file(new Blob([dump(false, '0.2', 1), raw(9)]), 'b'), by, order: 'be' }, '"Float before":"0.1","Float after":"0.2"', 'Only the first 8 bytes were compared');
+  await says('Two last bytes that differ', 'file-compare', { a: L.file(new Blob([raw(1, 2, 3, 4, 5, 6)]), 'a'), b: L.file(new Blob([raw(1, 2, 3, 4, 5, 7)]), 'b'), by }, '"Changed numbers":"0"', 'The files differ in the last 2 bytes, too few for a 32-bit number');
+  await refuses('A range of one number', () => call('file-compare', { a: dumps[0], b: dumps[1], by, skip: '0x08000000' }));
   await says('Bytes that were put in', 'file-compare', { a: L.file(L.utf8(`${'abcdefgh'.repeat(20)}the end of the file`), 'a'), b: L.file(new Blob([L.utf8('abcdefgh'.repeat(20)), raw(0, 1, 2), L.utf8('the end of the file')]), 'b') }, '"Length":"0"', '"Length there":"3"');
 
   const change = '<<<<\nversion = "1"\nname\n====\nversion = "2"\nname\n>>>>\n<<<< 2\nx\n====\nyy\n>>>>';

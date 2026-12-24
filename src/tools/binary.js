@@ -1,7 +1,7 @@
 // Binary workbench: searching, reading and cutting raw bytes. Imported by app.js.
 import { area, check, code, group, many, note, numb, one, parts, pick, rows, text } from '../registry.js';
 import { bytesOf, fail, file, hex, num, range, size } from '../lib.js';
-import { at, BASE, decode, encode, ENCODINGS, hexPattern, offset, pieces, place, readText, seek } from '../bytes.js';
+import { at, BASE, decode, encode, ENCODINGS, hexPattern, offset, ORDER, pieces, place, readText, seek, short } from '../bytes.js';
 import { crc32, md5, sha } from '../hash.js';
 import { unparse } from '../csv.js';
 import { applyPatch, makePatch, patchInfo } from '../vcdiff.js';
@@ -9,7 +9,6 @@ import { applyPatch, makePatch, patchInfo } from '../vcdiff.js';
 const { tool } = group('files');
 const T = (id, name, desc, fields, run, tags, o = {}) => tool(id, name, desc, fields, run, { tags, ...o });
 const ONE = one('Drop a file', '*', { hint: 'Any size. The app reads only the part it needs.' });
-const ORDER = [['le', 'Little-endian (PC, PSP, 3DS)'], ['be', 'Big-endian (PS3, Wii, network)']];
 
 const where = (f) => f.path || f.webkitRelativePath || f.name;
 const print = (b) => Array.from(b, (c) => (c > 31 && c < 127 ? String.fromCharCode(c) : '.')).join('');
@@ -18,13 +17,7 @@ const WHOLE = /^-?(?:0x[0-9a-f]+|\d+)$/i, big = (t) => (t[0] === '-' ? -BigInt(t
 const fits = (n, bits) => n >= -(1n << BigInt(bits - 1)) && n < 1n << BigInt(bits);
 const lowFirst = (n, bytes) => range(bytes, (i) => Number((BigInt.asUintN(bytes * 8, n) >> BigInt(8 * i)) & 255n));
 const floatBytes = (n, bytes) => { const d = new DataView(new ArrayBuffer(bytes)); d[`setFloat${bytes * 8}`](0, n, true); return [...new Uint8Array(d.buffer)]; };
-// A float as its shortest text that still means the same bits.
-const short = (n, bits) => {
-  if (!Number.isFinite(n) || bits === 64) return String(n);
-  const d = new DataView(new ArrayBuffer(2)), same = (x) => (bits === 32 ? Math.fround(x) === n : (d.setFloat16(0, x), d.getFloat16(0) === n));
-  for (let p = 1; p < 10; p++) if (same(+n.toPrecision(p))) return String(+n.toPrecision(p));
-  return String(n);
-};
+
 
 /* ---------- search ---------- */
 function numbers(q, width, order, near) {
