@@ -1,8 +1,9 @@
 // Audio and video tools. Imported by app.js.
 import { AUD, check, color, group, many, note, numb, one, parts, pick, rects, rows, slide, span, stage, text, tools, VID } from '../registry.js';
-import { audioBuffer, base, btn, bytesOf, canvas, clamp, clock, clone, decodeAudio, encode, ext, fail, file, gif, num, range, save, size, sum, wav } from '../lib.js';
+import { audioBuffer, base, btn, bytesOf, canvas, clamp, clock, decodeAudio, encode, ext, fail, file, gif, num, range, save, size, sum, wav } from '../lib.js';
 import { db, drawSpectrum, drawWave, faster, loudness, peak, pieces, pitch, reread, rms, stretch, toChannels } from '../sound.js';
 import { textOf } from '../bytes.js';
+import { even, FALLBACK, fitted, formatOf, frames, shape, source } from '../video.js';
 import { FONTS } from '../fx.js';
 import { riff, vag } from '../game-sound.js';
 import { findLoops, tagLoop, wavLoop } from '../loops.js';
@@ -11,6 +12,7 @@ import { each } from './images.js';
 import { seconds } from './project.js';
 import { synth, WAVES } from './utilities.js';
 import { screenRecorder, voiceRecorder, webcamRecorder } from '../studios/recorder.js';
+import { videoEditor } from '../studios/video.js';
 
 const { tool, screen } = group('media');
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -20,24 +22,6 @@ const SND = one('Drop a sound or video file', AUD), SNDS = many('Drop sound or v
 // The last decoded sound stays, because the same file is asked for again with every change of a setting.
 let held = { f: null, b: null };
 async function pcm(f) { if (held.f !== f) { held = { f: null, b: null }; held = { f, b: await decodeAudio(f) }; } return held.b; }
-async function source(f, need) {
-  const game = need === 'audio' && await vag(f); if (game) f = wav(game.sound, 'sound.wav');
-  const m = await import('mediabunny'), input = new m.Input({ formats: m.ALL_FORMATS, source: new m.BlobSource(f) });
-  let video, audio, length;
-  try { video = await input.getPrimaryVideoTrack(); audio = await input.getPrimaryAudioTrack(); length = await input.computeDuration(); } catch { fail(`"${f.name}" could not be read. ${need === 'audio' ? 'MP3, WAV, FLAC, OGG, M4A and the common video files' : 'MP4, MOV, MKV, WebM and TS files'} work.`); }
-  if (need === 'video' && !video) fail(`"${f.name}" has no video in it.`);
-  if (need === 'video' && !(await video.canDecode())) fail(`This PC cannot decode the video in "${f.name}" (${(await video.getCodec()) ?? 'unknown format'}).`);
-  if (need === 'audio' && !audio) fail(`"${f.name}" has no sound.`);
-  return { m, input, video, audio, length };
-}
-const even = (x) => Math.max(16, Math.round(x / 2) * 2);
-const shape = async (t) => [await t.getDisplayWidth(), await t.getDisplayHeight()];
-// Pictures of a video at the given times, drawn at most `width` pixels wide.
-async function* frames(s, times, width) {
-  const [w] = await shape(s.video), sink = new s.m.CanvasSink(s.video, width && width < w ? { width: Math.round(width) } : {}), first = await s.video.getFirstTimestamp();
-  let i = 0;
-  for await (const x of sink.canvasesAtTimestamps(times.map((t) => Math.max(t, first)))) yield { canvas: x && clone(x.canvas), t: times[i++] };
-}
 async function still(f) { const s = await source(f, 'video'); for await (const x of frames(s, [s.length / 10])) return x.canvas; }
 async function film(v) {
   const s = await source(v.f, 'video'), [w, ht] = await shape(s.video), n = clamp(Math.round((900 * ht) / w / 64), 4, 24), c = canvas(900, 64), g = c.getContext('2d');
@@ -62,8 +46,6 @@ async function convert(m, o, ctx) {
   return { data: target.buffer, silent: lost.some((x) => x.track.isAudioTrack()) };
 }
 const kindOf = (f) => (ext(f.name) === 'webm' ? 'webm' : 'mp4');
-const formatOf = (m, kind) => new (kind === 'webm' ? m.WebMOutputFormat : m.Mp4OutputFormat)();
-const FALLBACK = 'This PC has no MP4 encoder, so the result is a WebM file.';
 // New video from an old one. Without `video` settings the picture is copied as it is, so nothing is lost.
 async function remake(f, ctx, { video, audio, trim, kind = kindOf(f), tail = '-edited' }) {
   const s = await source(f, 'video'), { m, input } = s, [w, ht] = await shape(s.video), notes = [];
@@ -293,7 +275,6 @@ V('video-converter', 'Video Converter', 'MOV, MKV, WebM and MP4 into MP4 or WebM
   return give(r);
 }, 'convert mkv format transcode', { go: 'Convert' });
 const WAS = (r) => `${size(r.before)} → ${size(r.file.size)}${r.file.size < r.before ? `, ${num((1 - r.file.size / r.before) * 100, 0)}% smaller` : ''}`;
-const fitted = (w, ht, short) => { const k = short ? Math.min(1, short / Math.min(w, ht)) : 1; return { width: even(w * k), height: even(ht * k) }; };
 const TALL = [['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']];
 V('video-compress', 'Compress Video', 'Smaller video files, by quality or to a size you choose', { how: pick('Compress', [['q', 'By quality'], ['mb', 'To a file size']]), q: pick('Quality', [['medium', 'Good'], ['low', 'Small'], ['very-low', 'Smallest']], 'low', { when: (v) => v.how === 'q' }), mb: numb('Size at most (MB)', 10, { min: 0.1, max: 4000, when: (v) => v.how === 'mb' }), p: pick('Picture size', [['0', 'Same as the original'], ...TALL], '0') }, async (v, ctx) => {
   const s = await source(v.f, 'video'), [w, ht] = await shape(s.video), Q = s.m.Quality, dims = fitted(w, ht, +v.p), limit = v.mb * 1e6;
@@ -439,7 +420,8 @@ tool('video-to-gif', 'Video to GIF', 'A moving GIF from part of a video', { f: C
 const G = tools.get('gif-maker');
 tool('gif-maker-media', 'Images to GIF', 'A moving GIF from pictures', G.fields, G.run, { tags: G.tags, go: G.go });
 
-/* ---------- recorders ---------- */
+/* ---------- screens of their own ---------- */
+screen('video-editor', 'Video Editor', 'Put clips and pictures together, cut them, and add text and music', videoEditor, { accept: VID, tags: 'cut trim split join merge timeline movie montage music text title fade' });
 screen('screen-recorder', 'Screen Recorder', 'Record a screen or a window, with sound', screenRecorder, { tags: 'capture video desktop' });
 screen('webcam-recorder', 'Webcam Recorder', 'Record video with the camera of this PC', webcamRecorder, { tags: 'camera video selfie' });
 screen('voice-recorder', 'Voice Recorder', 'Record sound with the microphone', voiceRecorder, { tags: 'microphone audio dictate memo' });

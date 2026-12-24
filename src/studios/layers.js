@@ -50,8 +50,8 @@ export function paint(g, o) {
 
 /* ---------- small controls ---------- */
 export function slider(label, value, min, max, step, live, done) {
-  const out = h('output', {}, num(value, 1));
-  const i = h('input', { type: 'range', min, max, step, value, 'aria-label': label, oninput: () => { out.textContent = num(+i.value, 1); live(+i.value); }, onchange: () => done?.(+i.value) });
+  const digits = step === 0.25 ? 2 : 1, out = h('output', {}, num(value, digits));
+  const i = h('input', { type: 'range', min, max, step, value, 'aria-label': label, oninput: () => { out.textContent = num(+i.value, digits); live(+i.value); }, onchange: () => done?.(+i.value) });
   return h('div', { class: 'field' }, h('div', { class: 'range-head' }, h('span', { class: 'label' }, label), out), i);
 }
 export const tickBox = (label, value, set) => { const i = h('input', { type: 'checkbox', checked: value, onchange: () => set(i.checked) }); return h('label', { class: 'check' }, i, label); };
@@ -89,7 +89,8 @@ const START = (u) => ({
 const PROPS = { size: ['Size', 6, 240], width: ['Thickness', 0, 60], radius: ['Round corners', 0, 200], s: ['Strength', 2, 80], line: ['Outline', 0, 24], color: 'Colour', fill: 'Fill', bg: 'Box behind it', lc: 'Outline colour', bold: 'Bold', italic: 'Slanted', sh: 'Shadow' };
 
 // opts: view() -> { x, y, w, h } of the document to show; base(g) paints it; change() after a finished change; picked(o) when the
-// selection changes; tap(tool, x, y) returns true when it dealt with a click itself; max: biggest zoom that "fit" may use; start: other defaults; hide: properties to leave out; fonts.
+// selection changes; tap(tool, x, y) returns true when it dealt with a click itself; skip(o) is true for things that do not show now;
+// max: biggest zoom that "fit" may use; tall: how much of the window's height it may use; start: other defaults; hide: properties to leave out; fonts.
 export function board(opts) {
   const cv = h('canvas', { tabIndex: 0, 'aria-label': 'Drawing area. Pick an item in the layer list to work on it with the arrow keys.', style: { maxWidth: 'none', maxHeight: 'none', touchAction: 'none' } }), wrap = h('div', { class: 'canvas-wrap', style: { maxHeight: '78vh', placeItems: 'safe center' } }, cv), side = h('div', { class: 'fields' });
   const b = { list: [], sel: null, tool: 'select', zoom: 1, guide: null, ratio: 0, el: wrap, side, cv };
@@ -135,7 +136,7 @@ export function board(opts) {
   function now() {
     view = opts.view();
     if (!wrap.clientWidth || !(view.w > 0)) return;
-    const dpr = devicePixelRatio, fit = Math.min((wrap.clientWidth - 2) / view.w, (innerHeight * 0.72) / view.h, opts.max ?? 1), g = cv.getContext('2d');
+    const dpr = devicePixelRatio, fit = Math.min((wrap.clientWidth - 2) / view.w, (innerHeight * (opts.tall ?? 0.72)) / view.h, opts.max ?? 1), g = cv.getContext('2d');
     k = Math.min(fit * b.zoom, 8000 / dpr / Math.max(view.w, view.h));
     cv.width = Math.max(1, Math.round(view.w * k * dpr)); cv.height = Math.max(1, Math.round(view.h * k * dpr));
     cv.style.width = `${view.w * k}px`; cv.style.height = `${view.h * k}px`;
@@ -143,7 +144,7 @@ export function board(opts) {
     g.setTransform(K, 0, 0, K, -view.x * K, -view.y * K);
     g.save(); opts.base(g); g.restore();
     b.list.forEach((o) => { if (o.t === 'text') o.h = paintText(g, o.text || ' ', { ...textStyle(o), draw: false }).height; if (!opts.skip?.(o)) paint(g, o); });
-    if (b.guide) outline(g, b.guide); else if (b.sel) outline(g, b.sel);
+    if (b.guide) outline(g, b.guide); else if (b.sel && !opts.skip?.(b.sel)) outline(g, b.sel);
   }
   function outline(g, o) {
     const s = 1 / k, pts = spots(o);
@@ -158,10 +159,10 @@ export function board(opts) {
 
   /* pointer and keys */
   const at = (e) => { const r = cv.getBoundingClientRect(); return [view.x + (e.clientX - r.left) / k, view.y + (e.clientY - r.top) / k]; };
-  const grip = (o, x, y) => (o ? spots(o).findIndex(([a, c], i) => !(o.t === 'text' && (i === 1 || i === 5)) && Math.hypot(a - x, c - y) < 10 / k) : -1);
+  const grip = (o, x, y) => (o && !opts.skip?.(o) ? spots(o).findIndex(([a, c], i) => !(o.t === 'text' && (i === 1 || i === 5)) && Math.hypot(a - x, c - y) < 10 / k) : -1);
   const drag = (e, step, end) => { cv.setPointerCapture(e.pointerId); cv.onpointermove = (m) => { step(...at(m), m.shiftKey); draw(); }; cv.onpointerup = cv.onpointercancel = () => { cv.onpointermove = hover; cv.onpointerup = cv.onpointercancel = null; end?.(); draw(); }; };
   const hover = (e) => { const [x, y] = at(e), o = b.guide ?? b.sel; cv.style.cursor = grip(o, x, y) >= 0 ? 'nwse-resize' : b.tool !== 'select' && !b.guide ? 'crosshair' : (b.guide ? inside(b.guide, x, y, 0) : top(x, y)) ? 'move' : 'default'; };
-  const top = (x, y) => b.list.findLast((o) => o.t !== 'erase' && inside(o, x, y, 5 / k));
+  const top = (x, y) => b.list.findLast((o) => o.t !== 'erase' && !opts.skip?.(o) && inside(o, x, y, 5 / k));
   cv.onpointermove = hover;
   const holdMove = (e, o, x0, y0) => { let lx = x0, ly = y0, moved = false; drag(e, (x, y) => { move(o, x - lx, y - ly); lx = x; ly = y; moved = true; }, () => { if (o !== b.guide && moved) done(); }); };
   const holdGrip = (e, o, i, end) => { const s = { ...o, p: o.p?.map((q) => [...q]) }; drag(e, (x, y, shift) => stretch(o, s, i, x, y, shift), end); };
@@ -198,7 +199,7 @@ export function board(opts) {
   const tools = {};
   Object.assign(b, {
     draw, sync,
-    select(o) { b.sel = o; sync(); draw(); },
+    select(o) { b.sel = o; sync(); draw(); opts.picked?.(o); },
     setTool(t) { if (t === 'image') { file.click(); return; } b.tool = t; if (t !== 'select') b.sel = null; sync(); draw(); },
     setZoom(z) { b.zoom = clamp(z, 0.2, 12); draw(); },
     add(o, focus) { b.list.push(o); b.tool = 'select'; b.select(o); done(); if (focus) { const t = side.querySelector('textarea'); t?.focus(); t?.select(); } },

@@ -1,9 +1,9 @@
 <h1 align="center">ベーゼ BaiserKit</h1>
 
-<p align="center"><b>583 tools for your files in one Windows app that never goes online.</b></p>
+<p align="center"><b>584 tools for your files in one Windows app that never goes online.</b></p>
 
 <p align="center">
-  <img alt="Tools: 583" src="https://img.shields.io/badge/tools-583-e5c07b?style=flat-square&labelColor=0b0e1a">
+  <img alt="Tools: 584" src="https://img.shields.io/badge/tools-584-e5c07b?style=flat-square&labelColor=0b0e1a">
   <img alt="System: Windows" src="https://img.shields.io/badge/system-Windows-d92b6b?style=flat-square&labelColor=0b0e1a">
   <img alt="Network: off" src="https://img.shields.io/badge/network-off-e5c07b?style=flat-square&labelColor=0b0e1a">
   <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-d92b6b?style=flat-square&labelColor=0b0e1a">
@@ -47,7 +47,9 @@ can't send your files anywhere.
 | **Business** | 23 | Invoice Generator, Expense Report, Profit Margin, Salary Calculator |
 | **Social** | 17 | Social Image Maker, YouTube Thumbnail Image, Social Character Counter, Thread Splitter |
 | **Security** | 19 | Password Generator, Encrypt File, TOTP Generator, EXIF Remover |
-| **Media** | 38 | Audio Trimmer, Video Converter, Compress Video, Screen Recorder, Loop Finder, Burn In Subtitles |
+| **Media** | 39 | Video Editor, Audio Trimmer, Video Converter, Compress Video, Screen Recorder, Loop Finder, Burn In Subtitles |
+
+**Video Editor** isn't in version 0.1.1, which has the other 583 tools.
 
 Some tools are made for people who translate, mod or port games:
 
@@ -139,6 +141,8 @@ screen, such as the Photo Editor, have no command.
   file. To really remove something, use **Redact PDF**. It turns each page with a black box into a picture, so you can no
   longer select the text on that page. The file it saves has no bookmarks or attached files any more, and its form fields
   can't be filled in.
+- **Video Editor** saves the finished video, but not your edit. When you leave its page, the edit is gone. The video can
+  be up to one hour long, and a GIF can have up to 900 pictures.
 - **Making an MP4 video** needs an H.264 video encoder on your PC. Without one, BaiserKit saves a WebM video instead and
   tells you.
 - **Japanese text** in pictures is read in rows from left to right. Text in columns from top to bottom is left out.

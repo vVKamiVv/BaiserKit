@@ -20,12 +20,13 @@ export function pieces(b, list) {
 // The right is the mirror of it. As in the standard (ITU-R BS.775), the bass channel stays out.
 const H = Math.SQRT1_2, LEFT = { 3: [1, 0, H], 4: [1, 0, H, 0], 5: [1, 0, H, H, 0], 6: [1, 0, H, 0, H, 0], 7: [1, 0, H, 0, 0.5, H, 0], 8: [1, 0, H, 0, H, 0, H, 0] };
 const RIGHT = { 3: [0, 1, H], 4: [0, 1, 0, H], 5: [0, 1, H, 0, H], 6: [0, 1, H, 0, 0, H], 7: [0, 1, H, 0, 0.5, 0, H], 8: [0, 1, H, 0, 0, H, 0, H] };
-export function toChannels(b, n) {
+// level: a mix that got too loud is turned down as a whole. Without it, pieces of one sound keep the same loudness.
+export function toChannels(b, n, level = true) {
   if (b.numberOfChannels === n) return b;
   const out = audioBuffer(n, b.length, b.sampleRate), ch = n === 1 ? [mono(b)] : chans(b);
   if (n !== 2 || !LEFT[ch.length]) { for (let c = 0; c < n; c++) out.copyToChannel(ch[c % ch.length], c); return out; }
   [LEFT, RIGHT].forEach((part, c) => { const to = out.getChannelData(c); part[ch.length].forEach((k, j) => { if (k) for (let i = 0; i < to.length; i++) to[i] += ch[j][i] * k; }); });
-  const top = peak(out); if (top > 1) for (const d of chans(out)) for (let i = 0; i < d.length; i++) d[i] /= top;
+  const top = level ? peak(out) : 0; if (top > 1) for (const d of chans(out)) for (let i = 0; i < d.length; i++) d[i] /= top;
   return out;
 }
 // Reads the samples as if they were recorded at another rate. The decoder resamples far better than playbackRate does.
@@ -47,10 +48,11 @@ export async function stretch(b, speed, progress) {
   let src = 0;
   for (let k = 0; k * hop < len; k++) {
     if (k) {
-      const mid = Math.round(k * hop * speed), want = src + hop;
-      let best = -Infinity, at = mid;
-      const look = (a, z, by, step) => { for (let p = Math.max(0, a); p <= z; p += by) { const s = fit(p, want, step); if (s > best) { best = s; at = p; } } };
-      look(mid - reach, mid + reach, 8, 8); best = -Infinity; look(at - 8, at + 8, 1, 2);
+      const mid = Math.max(0, Math.round(k * hop * speed + hop * (speed - 1))), want = src + hop; // the middle of the window, not its start, is what has to be on time
+      let best, at = mid;
+      // In silence all places fit the same, and then the one that is on time stays.
+      const look = (a, z, by, step) => { best = fit(at, want, step); for (let p = Math.max(0, a); p <= z; p += by) { const s = fit(p, want, step); if (s > best) { best = s; at = p; } } };
+      look(mid - reach, mid + reach, 8, 8); look(at - 8, at + 8, 1, 2);
       src = at;
     }
     for (let c = 0; c < ch.length; c++) for (let i = 0, o = k * hop; i < N && o < len; i++, o++) to[c][o] += (ch[c][src + i] || 0) * (k || i >= hop ? win[i] : 1);

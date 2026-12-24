@@ -593,3 +593,4 @@ loop-finder
 texture-viewer
 archive-browser
 model-viewer
+video-editor

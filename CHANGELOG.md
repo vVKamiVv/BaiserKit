@@ -8,8 +8,19 @@ features too.
 
 ### Added
 
-- **GIF Maker:** single pictures can have their own time, for example to hold the last one longer. You can also put a
-  text on the GIF, and choose fewer colours for a smaller file.
+- **Video Editor:** a new tool that joins videos and pictures into one video. On a timeline, you can cut, shorten, move,
+  copy and delete them, and undo each change. Videos can have their own speed and volume, and videos and pictures can
+  fade in and out. You can put text on the picture for part of the video, and one music file under all of it. Play the
+  result first, then save it as MP4, WebM or GIF. The edit itself isn't saved: it is gone when you leave the page.
+- **GIF Maker:** single pictures can have their own time, for example to hold the last one longer. You can also put text
+  on the GIF, and choose fewer colours for a smaller file.
+
+### Fixed
+
+- **Change Tempo, Change Pitch, Change Video Speed:** slowed sound starts closer to the right time. At a quarter of the
+  speed, it could start about 0.1 seconds early.
+- **Highlighting:** the selected search result, the open tab in CSV Studio, the chosen filter in the Photo Editor and the
+  chosen colours in Screenshot Studio are now highlighted. Before, they looked like the others.
 
 ## v0.1.1 — 2026-12-23
 

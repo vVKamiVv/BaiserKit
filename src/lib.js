@@ -8,7 +8,7 @@ export function h(tag, props, ...kids) {
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
     else if (k === 'class') el.className = v;
     else if (k in el && !k.startsWith('aria') && k !== 'list' && k !== 'form') el[k] = v;
-    else el.setAttribute(k, v === true ? '' : v);
+    else el.setAttribute(k, v === true && !k.startsWith('aria') ? '' : v);
   }
   el.append(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
   return el;
@@ -44,7 +44,8 @@ export const fail = (msg) => { throw new UserError(msg); };
 export class UserError extends Error { name = 'UserError'; }
 // A file that was moved, locked or changed after it was chosen can't be read any more. The browser's own error doesn't say which one it is.
 export async function blame(e, files) {
-  if (e instanceof DOMException && /^Not(?:Readable|Found)Error$/.test(e.name)) for (const f of files) {
+  // Chromium says "network error" when a file changes while it is read.
+  if (e instanceof DOMException ? /^Not(?:Readable|Found)Error$/.test(e.name) : e instanceof TypeError && e.message === 'network error') for (const f of files) {
     try { await (f.size ? f.slice(0, 1) : f).arrayBuffer(); } catch { return new UserError(`"${f.path || f.name}" can't be read. Another program may be using it, or it was moved or changed after you chose it.`); }
   }
   return e;
@@ -291,7 +292,8 @@ export const crop = (c, x, y, w, height) => { const out = canvas(w, height); out
 export async function gif(frames, { delay = 200, loop = true, colors = 256, name = 'animation.gif', progress } = {}) {
   const { GIFEncoder, quantize, applyPalette } = await import('gifenc');
   const enc = GIFEncoder();
-  for (const [i, c] of frames.entries()) {
+  let i = 0;
+  for await (const c of frames) { // a list, or pictures that are made one by one
     const { data } = g2d(c).getImageData(0, 0, c.width, c.height);
     let clear = false;
     for (let p = 3; p < data.length; p += 4) if (data[p] < 128) { clear = true; break; }
@@ -300,7 +302,8 @@ export async function gif(frames, { delay = 200, loop = true, colors = 256, name
     const index = applyPalette(data, palette, format);
     const t = clear ? palette.findIndex((p) => p[3] === 0) : -1;
     enc.writeFrame(index, c.width, c.height, { palette, delay: Array.isArray(delay) ? delay[i] : delay, repeat: loop ? 0 : -1, transparent: t >= 0, transparentIndex: Math.max(0, t), dispose: t >= 0 ? 2 : -1 });
-    progress?.((i + 1) / frames.length);
+    i++;
+    progress?.(i / frames.length);
     await tick();
   }
   enc.finish();

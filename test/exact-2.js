@@ -229,6 +229,95 @@
   const plus = part('fmt ', [0xfe, 0xff, 2, 0], le(44100, 8000), [0, 1, 0, 0, 34, 0, 0, 8], le(3), [0xbf, 0xaa, 0x23, 0xe9, 0x58, 0xcb, 0x71, 0x44, 0xa1, 0x19, 0xff, 0xfa, 1, 0xe4, 0xce, 0x62], Array(12).fill(0)), loop = (a, b) => part('smpl', le(0, 0, 22675, 60, 0, 0, 0, 1, 0, 0, 0, a, b, 0, 0));
   await says('Loop of an AT3 file', 'audio-inspector', { f: at3(plus, part('fact', le(441000, 2000)), loop(46100, 442999), part('data', Array(64).fill(0))) }, 'ATRAC3+', 'Stereo', '64 kbit/s', '"Length":"00:10"', '"Start":"00:01","End":"00:10","Length":"00:09","Start sample":"44,100","End sample":"441,000","In the file":"46100 to 442999"');
   await says('An AT3 file without a loop', 'audio-inspector', { f: at3(plus, part('fact', le(441000, 2000)), part('data', Array(64).fill(0))) }, 'no loop points');
+  /* ---------- Video Editor: every picture has its own grey, every clip its own tone, and the saved file is read back ---------- */
+  {
+    const V = await import('/video.js'), m = await import('mediabunny'), go = () => ({ signal: new AbortController().signal, progress() {} }), ctx = go();
+    const film = async (fps, n, grey, hz, w = 160, ht = 120) => {
+      const c = L.canvas(w, ht), g = c.getContext('2d'), out = new m.Output({ format: new m.WebMOutputFormat(), target: new m.BufferTarget() }), v = new m.CanvasSource(c, { codec: 'vp8', quality: new m.Quality('high') }), a = new m.AudioBufferSource({ codec: 'opus', quality: new m.Quality('high') }), b = L.audioBuffer(1, (n / fps) * 48000, 48000), d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = 0.25 * Math.sin((2 * Math.PI * hz * i) / 48000);
+      out.addVideoTrack(v); out.addAudioTrack(a); await out.start(); const talk = a.add(b).then(() => a.close());
+      for (let i = 0; i < n; i++) { const x = grey(i); g.fillStyle = `rgb(${x} ${x} ${x})`; g.fillRect(0, 0, w, ht); await v.add(i / fps, 1 / fps); }
+      v.close(); await talk; await out.finalize(); return V.opened(L.file(out.target.buffer, 'film.webm'), 'video');
+    };
+    const [one, two] = await Promise.all([film(30, 30, (i) => 20 + i * 7, 440), film(25, 50, (i) => 20 + i * 4, 880, 90, 160)]), card = await V.opened(await L.encode(L.canvas(200, 150, '#ffffff'), 'png', 100, 'card'), 'image');
+    const plan = () => { const p = { clips: [one, two, card].map(V.clipOf), texts: [], music: null, shape: '', size: [1280, 720] }; p.clips[0].from = 0.5; p.clips[0].to = 1; Object.assign(p.clips[1], { from: 0, to: 2, speed: 2, volume: 0.5 }); Object.assign(p.clips[2], { to: 1, fadeOut: 1 }); V.reshape(p); return p; };
+    const p = plan(), near = (a, b, by) => (Math.abs(a - b) <= by ? 'yes' : `${a}, not ${b}`), names = (q) => q.clips.map((c) => [one, two, card].indexOf(c.src)).join('');
+    await is('The timeline', [V.total(p), V.rate(p), p.size.join('x'), V.at(p, 0.5).i, V.at(p, 1).own, V.at(p, 9).own, V.shade(p.clips[2], 0.75)].join(), '2.5,30,160x120,1,1,1,0.25');
+    await is('A cut', [V.split(p, 1), V.split(p, 1.05), p.clips.map((c) => `${c.from}-${c.to}`).join(), V.total(p), p.clips.at(-1).fadeOut].join(), 'true,false,0.5-1,0-1,1-2,0-1,2.5,1');
+    { const q = plan(), c = q.clips[2]; V.moved(q, c, 0.6); const a = names(q); V.moved(q, c, 0.1); const b = names(q); V.moved(q, c, 9); await is('Moving a clip', [a, b, names(q)].join(), '021,201,012'); }
+    { const q = plan(); q.texts = [{ x: 16, y: 60, w: 80, size: 12, line: 0 }]; q.shape = '1'; V.reshape(q); await is('Another shape takes the texts along', [q.size, q.texts[0].x, q.texts[0].size].join(), '120,120,12,9'); }
+    await is('Uneven recordings', [14.2, 29.9, 45, 59.9, 144, 0].map((r) => Math.round(V.rate({ clips: [{ src: { rate: r } }] }) * 100) / 100).join(), '30,29.97,60,59.94,60,30');
+    p.music = { src: await V.opened(L.wav(L.mapAudio(L.audioBuffer(1, 24000, 24000), (d) => d.map((_, i) => 0.25 * Math.sin((2 * Math.PI * 1500 * i) / 24000))), 'song.wav'), 'audio'), volume: 0.4, again: true };
+    p.texts = [{ t: 'text', text: '█████', size: 40, font: 'Arial', color: '#ff0000', bold: true, align: 'left', x: 0, y: 0, w: 900, h: 48, from: 1.5, to: 2 }];
+    for (const kind of ['mp4', 'webm']) {
+      const { file: f } = await V.render(p, { kind }, ctx), s = await V.source(f, 'video'), pic = async (t) => { for await (const x of V.frames(s, [t])) return (x0, y0) => [...x.canvas.getContext('2d').getImageData(x0, y0, 1, 1).data]; };
+      const bad = []; let n = 0;
+      for await (const { canvas: c, t } of V.frames(s, L.range(75, (i) => (i + 0.5) / 30))) { const [r] = c.getContext('2d').getImageData(80, 100, 1, 1).data, want = n < 15 ? 20 + (15 + n) * 7 : n < 45 ? 20 + Math.floor(((n - 15 + 0.5) / 30) * 2 * 25) * 4 : 255 * (1 - (n - 45 + 0.5) / 30); if (Math.abs(r - want) > 6) bad.push(`${n} at ${t.toFixed(2)}: ${r}, not ${Math.round(want)}`); n++; }
+      await is(`${kind}: every picture is the right one`, bad.join() || n, 75);
+      await is(`${kind}: size and length`, [f.name, (await V.shape(s.video)).join('x'), near(s.length, 2.5, 0.03)].join(), `video.${kind},160x120,yes`);
+      const early = await pic(1.4), late = await pic(1.6), edge = await pic(1);
+      await is(`${kind}: the text shows from one moment to the other`, [early(20, 20)[0] < 8, late(20, 20)[0] > 120 && late(20, 20)[1] < 60, edge(5, 60)[0] < 8].join(), 'true,true,true');
+      const b = await L.decodeAudio(f), level = (hz, from, to) => { let x = 0, y = 0, k = 0; const d = b.getChannelData(1); for (let i = Math.round(from * b.sampleRate); i < to * b.sampleRate; i++, k++) { x += d[i] * Math.cos((2 * Math.PI * hz * i) / b.sampleRate); y += d[i] * Math.sin((2 * Math.PI * hz * i) / b.sampleRate); } return (2 * Math.hypot(x, y)) / k; };
+      await is(`${kind}: sounds, their volume and the music`, [near(level(440, 0.1, 0.4), 0.25, 0.03), near(level(440, 0.6, 1.4), 0, 0.01), near(level(880, 0.6, 0.9), 0.125, 0.025), near(level(880, 1.6, 2.4), 0, 0.01), ...[[0.1, 0.4], [1.1, 1.4], [2, 2.4]].map(([x, y]) => near(level(1500, x, y), 0.1, 0.015))].join(), Array(7).fill('yes').join());
+    }
+    // The same film as a TS file, and as an MP4 whose clock starts at 5 seconds.
+    const { file: plain } = await V.render(plan(), { kind: 'mp4' }, ctx), again = async (format, late) => { const s = await V.source(plain, 'video'), out = new m.Output({ format, target: new m.BufferTarget() }), v = new m.EncodedVideoPacketSource('avc'); out.addVideoTrack(v); await out.start(); const meta = { decoderConfig: await s.video.getDecoderConfig() }; for await (const x of new m.EncodedPacketSink(s.video).packets()) await v.add(x.clone({ timestamp: x.timestamp + late }), meta); await out.finalize(); return L.file(out.target.buffer, `late.${format instanceof m.MpegTsOutputFormat ? 'ts' : 'mp4'}`); };
+    for (const [format, late] of [[new m.MpegTsOutputFormat(), 0], [new m.MpegTsOutputFormat(), 5], [new m.MpegTsOutputFormat(), 25 * 3600], [new m.Mp4OutputFormat(), 5]]) {
+      const src = await V.opened(await again(format, late), 'video'), el = L.h('video', { muted: true, src: URL.createObjectURL(src.box) }), plays = new Promise((ok) => { el.onloadeddata = () => ok('plays'); el.onerror = () => ok('does not play'); }), got = []; for await (const { canvas: c } of V.frames(src.s, [0.1, 1])) got.push(c.getContext('2d').getImageData(80, 60, 1, 1).data[0]);
+      await is(`${src.f.name}, ${late} s late`, [near(src.length, 2.5, 0.05), near(got[0], 146, 6), near(got[1], 120, 6), await plays].join(), 'yes,yes,yes,plays');
+    }
+    const g = (await V.render(p, { kind: 'gif', fps: 10, short: 60 }, ctx)).file; let list = await L.gifFrames(g); list = list.frames ?? list;
+    await is('gif: pictures and size', [list.length, (list[0].canvas ?? list[0]).width].join(), '25,80');
+    await refuses('A GIF with too many pictures', () => V.render({ ...plan(), clips: [{ ...V.clipOf(card), to: 100 }] }, { kind: 'gif', fps: 10 }, ctx));
+    { const q = { clips: [V.clipOf(card)] }; V.split(q, 1.5); await is('A cut picture', q.clips.map((c) => `${c.from}-${c.to}`).join(), '0-1.5,0-2.5'); }
+    { const q = plan(), o = { x: 16, y: 60, w: 80, size: 12, line: 1 }; q.texts = [o]; for (const x of ['0.5625', '']) { q.shape = x; V.reshape(q); } await is('A shape there and back leaves a text as it was', [q.size, near(o.size, 12, 1e-6), near(o.x, 16, 1e-6), near(o.y, 60, 1e-6)].join(), '160,120,yes,yes,yes'); }
+    { const c = L.canvas(640, 360), g = c.getContext('2d'); V.compose(g, 640, 360, L.canvas(854, 480, '#ffffff'), 1); await is('No dark line where a size was rounded', [g.getImageData(320, 0, 1, 1).data[0], g.getImageData(320, 359, 1, 1).data[0]].join(), '255,255'); }
+    // Sounds are read in pieces: no click where they join, the same loudness on both sides of a cut, and on time at another speed.
+    const heard = async (q) => { const l = []; for await (const x of V.sounds({ texts: [], music: null, ...q })) l.push([...x.getChannelData(0)]); return l.flat(); }, tone = (n, rate, fn, ch = 1) => V.opened(L.wav(L.mapAudio(L.audioBuffer(ch, n * rate, rate), (d) => d.map((_, i) => fn(i / rate))), 'tone.wav'), 'audio');
+    // The next sample of a pure tone follows from the two before it, so a click shows as a step from that.
+    const step = (l, hz) => { const k = 2 * Math.cos((2 * Math.PI * hz) / 48000); let top = 0; for (let i = 100; i < l.length - 100; i++) top = Math.max(top, Math.abs(l[i] - k * l[i - 1] + l[i - 2])); return top; };
+    const long = await tone(24, 44100, (t) => 0.25 * Math.sin(2 * Math.PI * 500 * t)), cutUp = { clips: [{ ...V.clipOf(long), from: 0.0137, to: 7.3331 }, { ...V.clipOf(long), from: 7.3331, to: 23.5 }] };
+    { const l = await heard(cutUp); await is('A long sound has no clicks', [near(l.length, 23.4863 * 48000, 1), near(step(l, 500), 0, 2e-4)].join(), 'yes,yes'); }
+    { const l = await heard({ clips: [{ ...V.clipOf(card), to: 23 }], music: { src: long, volume: 1, again: false } }); await is('Music alone has none either', near(step(l, 500), 0, 2e-4), 'yes'); }
+    { // The same tone in an MKV, which rounds the time of each packet to a millisecond.
+      const out = new m.Output({ format: new m.MkvOutputFormat(), target: new m.BufferTarget() }), a = new m.AudioSampleSource({ codec: 'pcm-s16' }); out.addAudioTrack(a); await out.start();
+      for (let i = 0; i < 24 * 44100; i += 1024) await a.add(new m.AudioSample({ data: Float32Array.from({ length: 1024 }, (_, k) => 0.25 * Math.sin((2 * Math.PI * 500 * (i + k)) / 44100)), format: 'f32', numberOfChannels: 1, sampleRate: 44100, timestamp: i / 44100 }));
+      await out.finalize(); const src = await V.opened(L.file(out.target.buffer, 'tone.mkv'), 'audio'), l = await heard({ clips: cutUp.clips.map((c) => ({ ...c, src })) }); await is('Rounded times leave no clicks', near(step(l, 500), 0, 5e-4), 'yes');
+      // MP3 in an MKV: here the buffers themselves come with rounded times.
+      const Sink = class { async* buffers(from) { for (let i = Math.floor((from * 44100) / 1152) * 1152; i < 24 * 44100; i += 1152) yield { buffer: L.mapAudio(L.audioBuffer(1, 1152, 44100), (d) => d.map((_, k) => 0.25 * Math.sin((2 * Math.PI * 500 * (i + k)) / 44100))), timestamp: Math.round(i / 44.1) / 1000, duration: 1152 / 44100 }; } };
+      const odd = { ...src, s: { ...src.s, m: { ...src.s.m, AudioBufferSink: Sink } } }; await is('Nor do buffers with rounded times', near(step(await heard({ clips: cutUp.clips.map((c) => ({ ...c, src: odd })) }), 500), 0, 5e-4), 'yes');
+    }
+    const round = await tone(4, 48000, (t) => (t < 2 ? 0.1 : 0.8) * Math.sin(2 * Math.PI * 500 * t), 6), top = (l) => l.reduce((a, x) => Math.max(a, Math.abs(x)), 0), loudest = async (clips) => { const l = await heard({ clips }); return [top(l.slice(4800, 86400)), top(l.slice(100800, 187200))]; };
+    { const c = { ...V.clipOf(round), volume: 0.25 }, mix = 0.25 * (1 + 2 * Math.SQRT1_2), a = await loudest([c]), z = await loudest([{ ...c, to: 2 }, { ...c, from: 2 }]); await is('Surround sound keeps its quiet and loud parts, cut or not', [...a, ...z].map((x, i) => near(x, mix * [0.1, 0.8][i % 2], 0.005)).join(), 'yes,yes,yes,yes'); }
+    const late = await tone(3, 48000, (t) => (t < 1.5 || t > 2.25 ? 0 : 0.5) * Math.sin(2 * Math.PI * 500 * t));
+    for (const speed of [0.25, 4]) { const l = await heard({ clips: [{ ...V.clipOf(late), speed }] }); const loud = (x) => Math.abs(x) > 0.1, by = speed < 1 ? 0.05 : 0.007; await is(`Sound at speed ${speed} is on time`, [near(l.findIndex(loud) / 48000, 1.5 / speed, by), near(l.findLastIndex(loud) / 48000, 2.25 / speed, by)].join(), 'yes,yes'); }
+    // Files that lie about their length, and one whose gap would be filled up with silence.
+    const packets = async (format, at) => { const s = await V.source(plain, 'video'), out = new m.Output({ format, target: new m.BufferTarget() }), v = new m.EncodedVideoPacketSource('avc'), meta = { decoderConfig: await s.video.getDecoderConfig() }; out.addVideoTrack(v); let a = null; if (at) out.addAudioTrack(a = new m.EncodedAudioPacketSource('pcm-s16')); await out.start(); let k = 0; for await (const x of new m.EncodedPacketSink(s.video).packets()) await v.add(x.clone({ timestamp: k++ === 74 && !at ? 1e8 : x.timestamp + 0.5 }), meta); for (const t of at ?? []) await a.add(new m.EncodedPacket(new Uint8Array(960), 'key', t, 0.01), { decoderConfig: { codec: 'pcm-s16', numberOfChannels: 1, sampleRate: 48000 } }); await out.finalize(); return L.file(out.target.buffer, 'odd.mkv'); };
+    await refuses('A video that says it is years long', async () => V.opened(await packets(new m.MkvOutputFormat()), 'video'));
+    { const f = await packets(new m.MkvOutputFormat(), [0.5, 3000]), src = await V.opened(f, 'video'); await is('A late film with a gap in its PCM sound stays as it is', [f.size < 1e6, src.box === f, V.clipOf(src).from].join(), 'true,true,0.5'); }
+    { const f = await packets(new m.MkvOutputFormat(), [0.5, 0.51, 0.52]), src = await V.opened(f, 'video'); await is('One without a gap starts at 0', [src.box !== f, V.clipOf(src).from].join(), 'true,0'); }
+    await is('A file that changes while it is read', (await L.blame(new TypeError('network error'), [{ name: 'a.wav', size: 9, slice: () => ({ arrayBuffer: () => Promise.reject(new Error()) }) }])).message.startsWith('"a.wav" can\'t be read'), true);
+    { // A second sound track with a gap must not come along into the rewritten file.
+      const out = new m.Output({ format: new m.MkvOutputFormat(), target: new m.BufferTarget() }), v = new m.EncodedVideoPacketSource('avc'), a = new m.AudioSampleSource({ codec: 'opus', quality: new m.Quality('high') }), z = new m.AudioSampleSource({ codec: 'pcm-s16' }), s = await V.source(plain, 'video'), meta = { decoderConfig: await s.video.getDecoderConfig() }, quiet = (t) => new m.AudioSample({ data: new Float32Array(4800), format: 'f32', numberOfChannels: 1, sampleRate: 48000, timestamp: t });
+      out.addVideoTrack(v); out.addAudioTrack(a); out.addAudioTrack(z); await out.start(); for await (const x of new m.EncodedPacketSink(s.video).packets()) await v.add(x.clone({ timestamp: x.timestamp + 0.5 }), meta);
+      await a.add(quiet(0.5)); await z.add(quiet(0.5)); await z.add(quiet(400)); await out.finalize();
+      const f = L.file(out.target.buffer, 'two.mkv'), src = await V.opened(f, 'video'); await is('A second sound track stays out', [src.box !== f, src.sound, src.box.size < 2e6].join(), 'true,true,true');
+    }
+    { const src = await V.opened(await L.encode(L.canvas(3000, 1, '#ffffff'), 'png', 100, 'flat'), 'image'), q = { clips: [{ ...V.clipOf(src), to: 0.2 }], texts: [], music: null, shape: '1', size: [16, 16] }; V.reshape(q); await is('A very flat picture can be saved', (await V.render(q, { kind: 'webm', short: 120 }, ctx)).file.size > 0, true); }
+    await says('Times in a GIF are hundredths of a second', 'gif-maker', { f: [await L.encode(L.canvas(20, 20, '#ff0000'), 'png', 100, 'a'), await L.encode(L.canvas(20, 20, '#00ff00'), 'png', 100, 'b')], d: 25 }, '0.06 s');
+    // The screen: a clip goes in, is cut in the middle, and undo, redo and delete follow.
+    location.hash = '#/video-editor'; await T.wait(400);
+    const all = (s) => [...document.querySelectorAll(`#main ${s}`)], press = (t) => all('.btn').find((x) => x.textContent === t).click(), blocks = () => all('.tl-block').length, seenNow = [];
+    await T.give(all('.drop input')[0], [one.s.f]); for (let i = 0; i < 40 && !blocks(); i++) await T.wait(100);
+    for (let i = 0; i < 15; i++) all('.tl-ruler')[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    seenNow.push(blocks(), all('.tl-clock')[0].textContent);
+    for (const x of ['Cut here', 'Delete', 'Undo', 'Undo', 'Redo']) { press(x); seenNow.push(blocks()); }
+    await is('The screen: cut, delete, undo and redo', seenNow.join(), '1,00:00.50 / 00:01.01,2,1,2,1,2');
+    all('.tl-block')[0].click(); { const [from, to] = all('.side input[type=number]'); from.focus(); from.value = '0.2'; from.dispatchEvent(new Event('change')); await is('A new number keeps the field it was typed in', [document.activeElement === from, from.value, to.value, all('.tl-clock')[0].textContent.split(' / ')[1]].join(), 'true,0.2,0.5,00:00.81'); }
+    await is('A chosen button says so', L.h('button', { 'aria-pressed': true }).getAttribute('aria-pressed'), 'true');
+    const stop = new AbortController(); await is('A stop while saving', V.render(p, { kind: 'webm' }, { signal: stop.signal, progress: (x) => { if (x > 0.3) stop.abort(); } }), null);
+  }
+
   await is('A sound file of nothing but empty parts', (async () => { const t = performance.now(); await riff(at3(...L.range(20000, () => part('x', [])))); return performance.now() - t < 3000; })(), true);
 
   return out;

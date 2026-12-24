@@ -212,7 +212,7 @@ function timesOf(s, n, usual) {
     if (m[2] < 20 || m[2] > 60000) fail(`The time of picture ${m[1]} has to be between 20 and 60,000 ms.`);
     l[i - 1] = +m[2];
   }
-  return l;
+  return l.map((x) => Math.round(x / 10) * 10); // a GIF counts in hundredths of a second
 }
 T('gif-maker', 'GIF Maker', 'A moving GIF from pictures', { f: many('Drop pictures', IMG, { min: 2, order: true }), d: numb('Time per picture (ms)', 400, { min: 20, max: 60000 }), w: numb('Width (px)', 480, { min: 8, max: 2000, step: 1 }), times: text('Other times for single pictures (optional)', '', { hint: 'The picture and its time in ms, such as 1: 1000, last: 2500. The others keep the time above.' }),
   t: text('Text on the GIF (optional)', ''), pos: pick('Place of the text', [['b', 'Bottom'], ['t', 'Top'], ['c', 'Middle']], 'b', { when: (v) => v.t.trim() }), s: slide('Text size', 10, 3, 30, 0.5, { when: (v) => v.t.trim() }), c: color('Text colour', '#ffffff', { when: (v) => v.t.trim() }),
