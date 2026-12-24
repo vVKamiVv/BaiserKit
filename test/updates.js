@@ -21,7 +21,7 @@ module.exports = async (win) => {
   csc(at('kit.exe'), path.join(__dirname, '..', 'build', 'kit.cs'));
 
   const install = (name) => { const a = (...p) => at(name, ...p); mkdirSync(a('resources'), { recursive: true }); writeFileSync(a('BaiserKit.exe'), old); writeFileSync(a('kit.exe'), readFileSync(at('kit.exe'))); writeFileSync(a('resources', 'app.asar'), 'old'); writeFileSync(a('resources', 'mine.txt'), 'mine'); writeFileSync(a('holiday.jpg'), 'mine'); return a; };
-  const zip = Buffer.from(zipSync({ 'BaiserKit-9.10.0/BaiserKit.exe': fresh, 'BaiserKit-9.10.0/kit.exe': readFileSync(at('kit.exe')), 'BaiserKit-9.10.0/resources/app.asar': Buffer.from('new'), 'BaiserKit-9.10.0/locales/日本.pak': Buffer.from('new') }));
+  const zip = Buffer.from(zipSync({ 'BaiserKit-9.10.0/BaiserKit.exe': fresh, 'BaiserKit-9.10.0/kit.exe': readFileSync(at('kit.exe')), 'BaiserKit-9.10.0/resources/app.asar': Buffer.from('new'), 'BaiserKit-9.10.0/locales/ja.pak': Buffer.from('new') }));
 
   // GitHub sends a download on to another address, so this server does that too.
   const asked = [], digest = `sha256:${createHash('sha256').update(zip).digest('hex')}`;
@@ -63,7 +63,7 @@ module.exports = async (win) => {
     const p = running(), later = make(a, { pid: p.pid, quit: () => setTimeout(() => p.kill(), 300) });
     s = await later(); is('still ready after a new start', s.phase === 'ready' && s.to === '9.10.0' && !s.said, s);
     await Promise.all([later('install'), later('install')]); await until(() => existsSync(a('started.txt'))); await wait(500);
-    is('the new version is in place and started, once after a double click', readFileSync(a('started.txt'), 'utf8') === 'new' && readFileSync(a('resources', 'app.asar'), 'utf8') === 'new' && existsSync(a('locales', '日本.pak')), readdirSync(a()));
+    is('the new version is in place and started, once after a double click', readFileSync(a('started.txt'), 'utf8') === 'new' && readFileSync(a('resources', 'app.asar'), 'utf8') === 'new' && existsSync(a('locales', 'ja.pak')), readdirSync(a()));
     is('own files stay', readFileSync(a('holiday.jpg'), 'utf8') + readFileSync(a('resources', 'mine.txt'), 'utf8') === 'minemine', readdirSync(a()));
     const next = make(a, { version: '9.10.0' }); s = await next(); await until(() => !existsSync(a('.baiserkit-update')));
     is('it says so once and tidies up', s.updated && !(await next()).updated && !existsSync(a('.baiserkit-update')), s);
@@ -72,7 +72,7 @@ module.exports = async (win) => {
     const b = install('held'), q = running(), up2 = make(b, { pid: q.pid, quit: () => q.kill() }), holds = spawn(b('BaiserKit.exe'), [b('resources', 'app.asar')], { windowsHide: true }); left.push(holds);
     await new Promise((ok) => { holds.stdout.once('data', ok); });
     await up2('check'); await loaded(up2); await up2('install'); await until(() => existsSync(b('started.txt')));
-    is('a file in use: all is as before', readFileSync(b('started.txt'), 'utf8') === 'old' && readFileSync(b('BaiserKit.exe')).equals(old) && existsSync(b('kit.exe')) && !existsSync(b('locales', '日本.pak')), readdirSync(b()));
+    is('a file in use: all is as before', readFileSync(b('started.txt'), 'utf8') === 'old' && readFileSync(b('BaiserKit.exe')).equals(old) && existsSync(b('kit.exe')) && !existsSync(b('locales', 'ja.pak')), readdirSync(b()));
     s = await make(b)(); is('and the next start says why', s.phase === 'ready' && s.bad && /still have version 9\.9\.1/.test(s.said) && /app\.asar/.test(s.said), s);
 
     // Windows won't start the new version, and later it is gone.
