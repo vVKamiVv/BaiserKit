@@ -339,6 +339,7 @@ canvas.model { display: block; width: 100%; height: min(68vh, 760px); border: 1p
 .sheet .art:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .sheet .art[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, transparent); }
 .sheet canvas { background: #fff; }
+.split li + li { margin-top: .5rem; }
 .leaves { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr)); gap: .9rem 1.2rem; padding-top: .6rem; }
 .leafs { display: grid; grid-template-columns: 1fr 1fr; gap: .2rem .5rem; } .leafs .kicker { grid-column: 1 / -1; }
 .leafs figure { margin: 0; } .leafs figcaption { font: .72rem var(--mono); color: var(--muted); margin-top: .2rem; }

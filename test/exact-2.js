@@ -428,6 +428,18 @@
     const booklet = K.layOut(L.range(10, () => ({ w: 300, h: 400 })), a4), sides = booklet.flatMap((x) => [x.front, x.back]);
     await is('Book Maker: the PDF', K.printable(story, sides, a4, 'x.pdf').then(spots), 'p1R / p2L / p10L p3R / p4L p9R / p5R p8L / p6L p7R');
     await is('Book Maker: one side turned round', K.printable(story, [{ ...sides[3], turned: true }], a4, 'x.pdf').then(spots), 'p4R! p9L!');
+    // A printer that takes the sheets in the same or the other order, and prints the backs upright or upside down. The letter is read from the test sheets, as a person would.
+    const fronts = await spots(await K.testSheets(a4, false, 't.pdf')), backs = (await spots(await K.testSheets(a4, true, 't.pdf'))).split(' / '), sevens = K.layOut(same(26), a4), broken = [];
+    await is('Book Maker: the fronts of the test sheets', /(^| )1L.* \/ .*(^| )2L/.test(fronts) && fronts.includes('100 mm'), true);
+    for (const reversed of [0, 1]) for (const upside of ['', '!']) {
+      const letter = new RegExp(`(?:^| )([A-D])[LR]${upside}(?: |$)`).exec(backs[reversed])[1], [f1, b1] = K.passes(sevens, { letter, dx: 0, dy: 0 }), n = sevens.length;
+      if (sevens.some((x, i) => { const b = b1[reversed ? n - 1 - i : i]; return f1[i] !== x.front || b.two !== x.back.two || !!b.turned !== !!upside; })) broken.push(letter + reversed + upside);
+    }
+    await is('Book Maker: a one-sided printer gets every back onto its front, the right way up', broken.join(), '');
+    await is('Book Maker: a printer that flips on the long edge', K.passes(sevens, 'long')[0].map((x) => +!!x.turned).join(''), '01'.repeat(7));
+    const at = async (more) => { const d = await L.openPdf(await K.printable(story, [{ ...sides[0], ...more }], a4, 'x.pdf')), t = (await (await d.getPage(1)).getTextContent()).items.find((x) => x.str === 'p1').transform; d.loadingTask.destroy(); return [t[4], t[5]]; };
+    const [plain, moved, turned, both] = await Promise.all([{}, { dx: 7, dy: 3 }, { turned: true }, { turned: true, dx: 7, dy: 3 }].map(at)), by = (p, q) => p.map((x, i) => (x - q[i]).toFixed(1)).join();
+    await is('Book Maker: moving the backs goes the way the reader sees it', [by(moved, plain), by(both, turned)].join(' '), '7.0,3.0 -7.0,-3.0');
     const few = await K.printable(story, [sides[0]], a4, 'x.pdf'); await is('Book Maker: only the pages that are printed go into the file', Promise.all(['p1', 'p2'].map((w) => T.hidden(few, w))).then((x) => x.map(Boolean).join()), 'true,false');
     await is('Book Maker: hole template', K.holeTemplate({ ...a4, holes: 3 }, 'h.pdf').then(T.pdfText).then((x) => ['15 mm', '105 mm', '195 mm', 'Top'].every((w) => x.text.includes(w)) && x.pages), 1);
   }

@@ -1,8 +1,8 @@
 // Book Maker: the pages of a PDF on sheets of paper, ready to print, fold and bind. Where each page goes is worked out in ../book.js.
-import { base, blame, btn, h, num, openPdf, pageList, PAPER, renderPage, save, UserError } from '../lib.js';
+import { base, blame, btn, h, num, openPdf, pageList, PAPER, renderPage, save, store, UserError } from '../lib.js';
 import { check, numb, PDF, pick, text } from '../registry.js';
 import { accepts, control, dropZone, onPaste, unfilled } from '../form.js';
-import { holeTemplate, layOut, mm, printable } from '../book.js';
+import { holeTemplate, layOut, LETTERS, mm, passes, printable, testSheets } from '../book.js';
 
 const inParts = (v) => v.bind !== 'staple', sewn = (v) => v.bind === 'sew';
 const FIELDS = {
@@ -18,6 +18,13 @@ const FIELDS = {
   marks: check('Marks for folding and binding', true),
   only: text('Only these sheets', 'All, or for example 1-4, 7', { hint: 'To try one section first, or to print a spoiled sheet again.' }),
 };
+// What the test sheets say about a printer that prints one side at a time.
+const OWN = (p) => ({
+  name: text('Name of the printer', 'My printer', { def: p.name }),
+  letter: pick('The letter that you can read', [['', 'Not tried yet'], ...Object.keys(LETTERS)], p.letter),
+  dx: numb('The cross is to the right by (mm)', p.dx, { min: -10, max: 10, step: 0.5, hint: 'To the left: with a minus, like -1.' }),
+  dy: numb('The cross is too high by (mm)', p.dy, { min: -10, max: 10, step: 0.5, hint: 'Too low: with a minus.' }),
+});
 const n2 = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`, pc = (x) => `${x * 100}%`;
 const HOW = {
   staple: ['Fold the whole stack in the middle.', 'Staple it from the outside at the two short lines on the fold.'],
@@ -30,6 +37,28 @@ export function bookMaker(root, { files = [] }) {
   const F = Object.fromEntries(Object.entries(FIELDS).map(([k, d]) => [k, control(d, () => { clearTimeout(timer); timer = setTimeout(draw, 120); }, () => values())])), shut = new Map();
   const values = () => Object.fromEntries(Object.entries(F).map(([k, f]) => [k, f.get()])), problem = async (e) => { err.textContent = (await blame(e, f ? [f] : [])).message; err.hidden = false; if (!(e instanceof UserError)) console.error(e); };
   let timer, f = null, pages = [], art = [], now = null, turn = 0;
+
+  const printers = store.get('printers', []).filter((p) => typeof p?.name === 'string').map(({ name, letter, dx, dy }) => ({ name, letter: Object.hasOwn(LETTERS, letter) ? letter : '', dx: +dx || 0, dy: +dy || 0 }));
+  let printer = store.get('printer', 'both'), lacks = () => null; // "both", "long" or the place in the list; what is wrong in the fields of the chosen one
+  const own = () => printers[printer], kept = () => { store.set('printers', printers); store.set('printer', printer); };
+  const which = h('select', { id: 'book-printer', onchange: () => { printer = which.value; if (printer === 'new') { printers.push({ name: `My printer${printers.length ? ` ${printers.length + 1}` : ''}`, letter: '', dx: 0, dy: 0 }); printer = `${printers.length - 1}`; } kept(); setUp(); draw(); } }), box = h('details', { class: 'panel' });
+  const choices = () => { which.replaceChildren(...[['both', 'Prints both sides'], ['long', 'Prints both sides, flips on the long edge only'], ...printers.map((p, i) => [`${i}`, `${p.name} (one side)`]), ['new', 'Prints one side at a time: set up…']].map(([value, l]) => h('option', { value }, l))); which.value = printer; };
+  function setUp() {
+    if (!own() && printer !== 'long') printer = 'both';
+    choices(); box.hidden = !own(); lacks = () => null; if (!own()) return;
+    const def = OWN(own()), read = () => Object.fromEntries(Object.entries(mine).map(([k, x]) => [k, x.get()]));
+    const mine = Object.fromEntries(Object.entries(def).map(([k, d]) => [k, control(d, () => { if (!lacks()) { printers[printer] = read(); kept(); choices(); } clearTimeout(timer); timer = setTimeout(draw, 120); })]));
+    lacks = () => unfilled({ fields: def }, read());
+    box.open = !own().letter;
+    const test = (label, backs) => button(label, ({ o }) => testSheets(o, backs, `test-${backs ? '2-backs' : '1-fronts'}.pdf`), 'btn');
+    box.replaceChildren(h('summary', {}, 'Set up this printer'), h('p', { class: 'muted' }, 'You only have to do this once. BaiserKit remembers it.'), mine.name.el, h('ol', {},
+      h('li', {}, 'Print the fronts of the two test sheets at "actual size" or 100%.', h('div', { class: 'copyrow' }, test('Save the test fronts', false))),
+      h('li', {}, 'Turn the two sheets over as one stack, put them back into the printer and print the backs. Remember how you turned them, because you have to do the same with the book.', h('div', { class: 'copyrow' }, test('Save the test backs', true))),
+      h('li', {}, 'Take the sheet with the big 1. Hold it with the arrow pointing up and turn it over like the page of a book. Choose the letter that you can read the right way up. If the letters are on top of the numbers, put the paper in the other way up and print both test files again.', mine.letter.el),
+      h('li', {}, 'If you like, line up the two sides. Hold the same side against a lamp, so that the cross from the front shines through. How far is it from the middle of the grid? One square is 1 mm.', h('div', { class: 'row' }, mine.dx.el, mine.dy.el))),
+    h('p', { class: 'muted' }, 'The rulers on the fronts show how much your printer leaves white at the edges. If the long line isn\'t 100 mm long, the size in the print settings isn\'t 100%.'),
+    btn('Forget this printer', () => { printers.splice(+printer, 1); printer = 'both'; kept(); setUp(); draw(); which.focus(); }));
+  }
 
   async function open(list) {
     const next = list.find((x) => accepts(PDF, x)); if (!next) { if (list.length) problem(new UserError(`This tool can't open "${list[0].name}".`)); return; }
@@ -53,29 +82,35 @@ export function bookMaker(root, { files = [] }) {
   function draw() {
     const v = values(); err.hidden = true; now = null; view.replaceChildren(); info.replaceChildren(); steps.replaceChildren();
     for (const [k, x] of Object.entries(F)) x.el.hidden = !!FIELDS[k].when && !FIELDS[k].when(v);
-    template.hidden = !sewn(v); go.disabled = template.disabled = true;
+    const one = own(), ready = !one || !!one.letter;
+    template.hidden = !sewn(v); go.hidden = !!one; fronts.hidden = backs.hidden = !one; for (const b of buttons) b.disabled = true;
     try {
-      const gap = unfilled({ fields: FIELDS }, v); if (gap) throw new UserError(gap);
+      const gap = unfilled({ fields: FIELDS }, v) ?? lacks(); if (gap) throw new UserError(gap);
       const [H, W] = PAPER[v.paper], o = { W, H, per: inParts(v) ? Math.round(v.per) : 0, holes: sewn(v) ? Math.round(v.holes) : 0, rtl: v.rtl, marks: v.marks, m: mm(v.m), g: mm(v.g), t: mm(v.t), edge: mm(v.edge) };
       const all = layOut(pages, o), want = new Set(F.only.example() ? all.keys() : pageList(v.only, all.length, 'book', 'sheet')), sheets = all.filter((_, i) => want.has(i)), parts = Map.groupBy(sheets, (x) => x.s), empty = all.length * 4 - pages.length;
-      now = { o, sheets }; go.disabled = template.disabled = false;
+      now = { o, sheets, files: ready ? passes(sheets, one ? { letter: one.letter, dx: mm(one.dx), dy: mm(one.dy) } : printer) : null }; for (const b of buttons) b.disabled = !ready && (b === fronts || b === backs);
       info.append(h('div', { class: 'note' }, `${n2(pages.length, 'page')} on ${n2(all.length, 'sheet')} of paper${o.per ? `, in ${n2(all.at(-1).s + 1, 'section')}` : ''}.${empty ? ` ${n2(empty, 'empty page')} at the end.` : ''}${sheets.length < all.length ? ` ${num(sheets.length)} of the sheets chosen.` : ''}`));
       if (!o.per && all.length > 15) info.append(h('div', { class: 'note warn' }, `${num(all.length)} sheets are hard to fold and staple as one stack. "Several sections" suits a book of this size better.`));
-      steps.append(...[`Print on ${v.paper} paper, on both sides. Choose "flip on short edge" and "actual size" or 100%.`, ...HOW[v.bind]].map((s) => h('li', {}, s)));
+      if (!ready) info.append(h('div', { class: 'note warn' }, 'Set up your printer first, so that BaiserKit knows how it turns the paper.'));
+      const print = one ? [`Save the fronts and print them on ${v.paper} paper at "actual size" or 100%.`, 'Turn the whole stack over the same way as the test sheets and put it back into the printer.', 'Save the backs and print them with the same settings.', ...(sheets.length > 5 ? ['With many sheets, do this for a few at a time: fill in "Only these sheets". Then a paper jam can\'t spoil the rest.'] : [])]
+        : [`Print on ${v.paper} paper, on both sides. Choose "flip on ${printer === 'long' ? 'long' : 'short'} edge" and "actual size" or 100%.`];
+      steps.append(...[...print, ...HOW[v.bind]].map((s) => h('li', {}, s)));
       for (const [s, list] of parts) {
-        const box = h('details', { open: shut.get(s) ?? s === parts.keys().next().value, ontoggle: () => shut.set(s, box.open) }, h('summary', {}, o.per ? `Section ${num(s + 1)}, ${n2(list.length, 'sheet')}` : n2(list.length, 'sheet')),
+        const box = h('details', { open: shut.get(s) ?? s === parts.keys().next().value, ontoggle: () => shut.set(s, box.open) }, h('summary', {}, o.per ? `Section ${num(s + 1)}, ${list.length > 1 ? `sheets ${num(all.indexOf(list[0]) + 1)} to ${num(all.indexOf(list.at(-1)) + 1)}` : `sheet ${num(all.indexOf(list[0]) + 1)}`}` : n2(list.length, 'sheet')),
           h('div', { class: 'leaves' }, list.map((x) => h('div', { class: 'leafs' }, h('span', { class: 'kicker' }, `SHEET ${num(all.indexOf(x) + 1)}`), leaf(o, x.front, 'Front'), leaf(o, x.back, 'Back')))));
         view.append(box);
       }
     } catch (e) { problem(e); }
   }
 
-  const button = (label, make, cls) => { const el = btn(label, async () => { if (!now) return; el.disabled = true; el.textContent = 'Working…'; err.hidden = true; try { save(await make(now, base(f.name))); } catch (e) { problem(e); } el.textContent = label; el.disabled = !now; }, { class: cls }); return el; };
-  const go = button('Save the PDF', ({ o, sheets }, to) => printable(f, sheets.flatMap((x) => [x.front, x.back]), o, `${to}-book.pdf`), 'btn main');
-  const template = button('Save the hole template', ({ o }, to) => holeTemplate(o, `${to}-holes.pdf`), 'btn');
+  function button(label, make, cls) { const el = btn(label, async () => { if (!now) return; el.disabled = true; el.textContent = 'Working…'; err.hidden = true; try { save(await make(now, base(f.name))); } catch (e) { problem(e); } el.textContent = label; el.disabled = !now; }, { class: cls }); return el; }
+  const file = (label, i, end, cls) => button(label, ({ o, files }, to) => printable(f, files[i], o, `${to}-${end}.pdf`), cls);
+  const go = file('Save the PDF', 0, 'book', 'btn main'), fronts = file('1. Save the fronts', 0, '1-fronts', 'btn main'), backs = file('2. Save the backs', 1, '2-backs', 'btn main');
+  const template = button('Save the hole template', ({ o }, to) => holeTemplate(o, `${to}-holes.pdf`), 'btn'), buttons = [go, fronts, backs, template];
   start.append(dropZone({ label: 'Drop a PDF to make a book of', accept: PDF, onfiles: open }));
   const input = h('input', { type: 'file', hidden: true, accept: PDF, onchange: () => { open([...input.files]); input.value = ''; } });
-  body.append(h('div', { class: 'studio' }, info, h('div', { class: 'copyrow' }, go, template, btn('Another PDF', () => input.click()), input), h('details', { open: true }, h('summary', {}, 'How to print and bind it'), steps), view), h('div', { class: 'side' }, Object.values(F).map((x) => x.el)));
+  body.append(h('div', { class: 'studio' }, info, h('div', { class: 'copyrow' }, go, fronts, backs, template, btn('Another PDF', () => input.click()), input), h('details', { open: true }, h('summary', {}, 'How to print and bind it'), steps), box, view), h('div', { class: 'side' }, F.paper.el, h('div', { class: 'field' }, h('label', { htmlFor: 'book-printer' }, 'Printer'), which), Object.entries(F).map(([k, x]) => k !== 'paper' && x.el)));
+  setUp();
   root.append(h('div', { class: 'studio' }, start, err, body));
   const unpaste = onPaste(open);
   if (files.length) open(files);
