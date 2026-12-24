@@ -57,6 +57,12 @@ Some tools are made for people who translate, mod or port games:
 - **Texture Viewer** opens game textures and saves them as PNG: DDS and TGA files, and raw pixels, also from PSP and 3DS
   games.
 - **Loop Finder** finds where game music starts over, and can save a copy of the file with those points in it.
+- **Audio Inspector** shows the loop points of WAV, AT3 and VAG files, which say where the music jumps back to repeat.
+  The sound tools also open VAG files, a format of PlayStation and PSP games, if they have one channel (mono).
+- **Flicker Finder** looks through numbered pictures of a game, one for each frame, for things that change for a moment
+  and then change back. If the camera moves, add the same moment from another run. What flickers there too is left out.
+- **File Compare** shows what changed between two files. It can compare saves or memory dumps (copies of a program's
+  memory) as 32-bit numbers.
 - **Make Patch** saves only what changed between two files, as a small xdelta patch. **Apply Patch** uses such a patch to
   turn the original file into the changed one.
 
@@ -73,10 +79,10 @@ You need 64-bit Windows 10 or 11. The download is about 210 MB, and the unpacked
 brings its own browser engine. There is no installer.
 
 1. Open the page of the [latest release](https://github.com/vVKamiVv/BaiserKit/releases/latest). Under **Assets**, click
-   the file that ends in `-windows-x64.zip`, for example `BaiserKit-0.1.0-windows-x64.zip`.
+   the file that ends in `-windows-x64.zip`, for example `BaiserKit-0.1.1-windows-x64.zip`.
 2. Right-click the downloaded ZIP in File Explorer, choose **Extract All…** and pick any folder. BaiserKit can't run from
    inside the ZIP.
-3. In the folder you picked, open `BaiserKit-0.1.0` (the number is the version) and start **BaiserKit.exe**.
+3. In the folder you picked, open `BaiserKit-0.1.1` (the number is the version) and start **BaiserKit.exe**.
 
 ### If Windows shows a warning
 
@@ -92,7 +98,7 @@ Before that, you can check that your ZIP is the same file as the one on the rele
 3. Type this command and press Enter. If your ZIP has another name, type that name instead:
 
    ```
-   certutil -hashfile BaiserKit-0.1.0-windows-x64.zip SHA256
+   certutil -hashfile BaiserKit-0.1.1-windows-x64.zip SHA256
    ```
 
 4. Compare the number that appears with the one in `SHA256SUMS.txt`. If they differ, delete the ZIP and download it again.
@@ -110,7 +116,7 @@ The button is at the bottom of the home page.
 
 ## Command line
 
-The file `kit`, next to `BaiserKit.exe`, runs tools from typed commands. Open the folder with these files in File
+The file `kit.exe`, next to `BaiserKit.exe`, runs tools from typed commands. Open the folder with these files in File
 Explorer, click the address bar, type `cmd` and press Enter. A window for typing commands opens. Type a command there and
 press Enter, for example:
 

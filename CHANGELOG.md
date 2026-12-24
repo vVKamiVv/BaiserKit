@@ -4,10 +4,12 @@ What changed in each release, grouped by type as in [Keep a Changelog](https://k
 numbers don't strictly follow [Semantic Versioning](https://semver.org): a patch release (the last number) can add small
 features too.
 
-## Unreleased
+## v0.1.1 — 2026-12-23
 
 ### Added
 
+- **File Compare:** "32-bit numbers" compares two files, such as memory dumps or saves, number by number. It shows each
+  changed one before and after, as a whole number and as a float. You can leave out values in a range, such as addresses.
 - **Audio Inspector:** shows the loop points of WAV, AT3 and VAG files, which say where the music jumps back to repeat.
   For an AT3 file, it also shows what the file says about its sound, such as its length and bitrate. BaiserKit can't play
   or convert the ATRAC sound inside AT3 files.
@@ -19,7 +21,8 @@ features too.
   first row is then checked too.
 - **Log Compare:** "Ignore the folders in paths" compares logs of a program that ran from two different folders.
   `C:\Game\a.bin` then counts as `a.bin`.
-- **Flicker Finder:** says when the scene itself is probably moving, and what you can change then.
+- **Flicker Finder:** you can add the same moment from another run. What flickers there too is then left out, which
+  helps when the camera moves. The tool also says when the scene itself is probably moving.
 - **Command line:** `kit help <tool>` shows the hint of each option, and an example for options that take a long text.
 
 ### Changed
@@ -28,13 +31,13 @@ features too.
   call `kit.cmd` by its full name have to use `kit.exe`.
 - **Frame Compare:** on the command line, the exit code is now 1 when frames differ. Before, it was 0. A script that
   should go on then has to allow exit code 1, which the tool also gives when it can't compare the frames.
+- **Number Bits:** the names in the result now include the number, for example `1.5 as a float` instead of `Float`. A
+  script that reads them has to use the new names.
 - **Command line:** if you forget `run` and type `kit <tool>`, the message now says how to write the command.
 - **Make Patch:** patches are smaller, because new data that comes more than once is usually stored only once. The patch
   between two versions of a 20 MB program went from 16.4 to 10.2 MB.
 - **Bit Fields:** takes values of up to 128 bits instead of 64. Zeros at the front of a hex value now count towards its
   size, so `0x0000000000000001` is a 64-bit value.
-- **Number Bits:** the names in the result now include the number, for example `1.5 as a float` instead of `Float`. A
-  script that reads them has to use the new names.
 
 ### Fixed
 
