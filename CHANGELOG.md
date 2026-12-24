@@ -21,6 +21,7 @@ features too.
   speed, it could start about 0.1 seconds early.
 - **Highlighting:** the selected search result, the open tab in CSV Studio, the chosen filter in the Photo Editor and the
   chosen colours in Screenshot Studio are now highlighted. Before, they looked like the others.
+- **Files that can't be read:** the message now also names the file when it changes while BaiserKit reads it.
 
 ## v0.1.1 — 2026-12-23
 
