@@ -1,19 +1,27 @@
-// Book Maker: the pages of a PDF on sheets of paper, ready to print, fold and bind. Where each page goes is worked out in ../book.js.
+// Book Maker: the pages of a PDF or a story on sheets of paper, ready to print, fold and bind. Where each page goes is worked out in ../book.js.
 import { base, blame, btn, h, num, openPdf, pageList, PAPER, renderPage, save, store, UserError } from '../lib.js';
 import { check, numb, PDF, pick, text } from '../registry.js';
 import { accepts, control, dropZone, onPaste, unfilled } from '../form.js';
 import { holeTemplate, layOut, LETTERS, mm, passes, printable, testSheets } from '../book.js';
+import { story, storyPdf } from '../story.js';
 
-const inParts = (v) => v.bind !== 'staple', sewn = (v) => v.bind === 'sew';
+export const BOOKS = `${PDF},.epub,.html,.htm`;
+const inParts = (v) => v.bind !== 'staple', sewn = (v) => v.bind === 'sew', told = (v) => v.told;
+// These change the pages of a story themselves, so it is set anew.
+const SETS = new Set(['paper', 'font', 'size', 'line', 'margin']);
 const FIELDS = {
   paper: pick('Paper in the printer', Object.keys(PAPER)),
+  font: pick('Font', [["Georgia,'Times New Roman',serif", 'Georgia'], ["'Times New Roman',serif", 'Times New Roman'], ["'Palatino Linotype',Georgia,serif", 'Palatino'], ["'Segoe UI',Arial,sans-serif", 'Segoe UI, without serifs'], ['Verdana,Arial,sans-serif', 'Verdana, wide and clear']], undefined, { when: told }),
+  size: numb('Letter size', 10.5, { min: 5, max: 40, step: 0.5, when: told }),
+  line: numb('Line height', 1.4, { min: 1, max: 3, step: 0.1, when: told }),
+  margin: numb('White edge around the text (mm)', 15, { min: 0, max: 50, when: told }),
   bind: pick('Binding', [['staple', 'One stapled booklet'], ['sew', 'Several sections, sewn'], ['glue', 'Several sections, glued']]),
   per: numb('Sheets in a section', 4, { min: 1, max: 30, step: 1, when: inParts, hint: 'One sheet holds 4 pages.' }),
   holes: numb('Holes', 5, { min: 2, max: 30, step: 1, when: sewn }),
   edge: numb('From the edge to the first hole (mm)', 15, { min: 3, max: 100, when: sewn }),
   rtl: check('Reads from right to left, like manga'),
   g: numb('Extra space at the fold (mm)', 0, { min: 0, max: 40 }),
-  m: numb('White edge around (mm)', 0, { min: 0, max: 40, hint: 'Most printers can\'t print the outer 5 mm. Pages with a white edge of their own need no more.' }),
+  m: numb('White edge around (mm)', 0, { min: 0, max: 40, when: (v) => !told(v), hint: 'Most printers can\'t print the outer 5 mm. Pages with a white edge of their own need no more.' }),
   t: numb('Thickness of one sheet (mm)', 0.1, { min: 0, max: 1, step: 0.01, hint: 'When folded, inner sheets stick out a little. Their pages move towards the fold to make up for it. 0 turns this off.' }),
   marks: check('Marks for folding and binding', true),
   only: text('Only these sheets', 'All, or for example 1-4, 7', { hint: 'To try one section first, or to print a spoiled sheet again.' }),
@@ -34,9 +42,9 @@ const HOW = {
 
 export function bookMaker(root, { files = [] }) {
   const err = h('div', { class: 'error', hidden: true, role: 'alert' }), info = h('div', { role: 'status' }), steps = h('ol'), view = h('div', { class: 'studio' }), start = h('div', { class: 'panel' }), body = h('div', { class: 'split', hidden: true });
-  const F = Object.fromEntries(Object.entries(FIELDS).map(([k, d]) => [k, control(d, () => { clearTimeout(timer); timer = setTimeout(draw, 120); }, () => values())])), shut = new Map();
-  const values = () => Object.fromEntries(Object.entries(F).map(([k, f]) => [k, f.get()])), problem = async (e) => { err.textContent = (await blame(e, f ? [f] : [])).message; err.hidden = false; if (!(e instanceof UserError)) console.error(e); };
-  let timer, f = null, pages = [], art = [], now = null, turn = 0;
+  const F = Object.fromEntries(Object.entries(FIELDS).map(([k, d]) => [k, control(d, () => { stale ||= !!tale && SETS.has(k); clearTimeout(timer); timer = setTimeout(() => (stale ? setText() : draw()), stale ? 500 : 120); }, () => values())])), shut = new Map();
+  const values = () => ({ ...Object.fromEntries(Object.entries(F).map(([k, f]) => [k, f.get()])), told: !!tale }), problem = async (e) => { err.textContent = (await blame(e, src ? [src] : [])).message; err.hidden = false; if (!(e instanceof UserError)) console.error(e); };
+  let timer, src = null, tale = null, stale = false, f = null, pages = [], art = [], now = null, turn = 0; // src: the file as it was given, f: its pages as a PDF
 
   const printers = store.get('printers', []).filter((p) => typeof p?.name === 'string').map(({ name, letter, dx, dy }) => ({ name, letter: Object.hasOwn(LETTERS, letter) ? letter : '', dx: +dx || 0, dy: +dy || 0 }));
   let printer = store.get('printer', 'both'), lacks = () => null; // "both", "long" or the place in the list; what is wrong in the fields of the chosen one
@@ -61,18 +69,33 @@ export function bookMaker(root, { files = [] }) {
   }
 
   async function open(list) {
-    const next = list.find((x) => accepts(PDF, x)); if (!next) { if (list.length) problem(new UserError(`This tool can't open "${list[0].name}".`)); return; }
-    const mine = ++turn; let doc;
+    const next = list.find((x) => accepts(BOOKS, x)); if (!next) { if (list.length) problem(new UserError(`This tool can't open "${list[0].name}".`)); return; }
+    const mine = ++turn; clearTimeout(timer);
+    try {
+      const t = accepts(PDF, next) ? null : await story(next); if (mine !== turn) return;
+      if (!t) { await show(next, mine, () => { src = next; tale = null; stale = false; }); return; }
+      src = next; tale = t; stale = true; await setText();
+    } catch (e) { if (mine === turn) problem(e); }
+  }
+  // The text of a story on pages of half a sheet.
+  async function setText() {
+    const v = values(), [H, W] = PAPER[v.paper]; if (unfilled({ fields: FIELDS }, v)) { draw(); return; } // it says what is wrong
+    stale = false; const mine = ++turn;
+    for (const b of buttons) b.disabled = true; now = null; err.hidden = true; start.hidden = true; body.hidden = false; info.replaceChildren(h('div', { class: 'note' }, 'Setting the text…'));
+    try { const pdf = await storyPdf(tale, v, W / 2, H, 'story.pdf'); if (mine === turn) await show(pdf, mine); } catch (e) { if (mine === turn) problem(e); }
+  }
+  async function show(next, mine, first) {
+    let doc;
     try {
       doc = await openPdf(next); const sizes = [];
       for (let i = 1; i <= doc.numPages; i++) { const v = (await doc.getPage(i)).getViewport({ scale: 1 }); sizes.push({ w: v.width, h: v.height }); }
       if (mine !== turn) return;
-      f = next; pages = sizes; art = sizes.map(() => h('canvas')); start.hidden = true; body.hidden = false; shut.clear(); draw();
+      first?.(); f = next; pages = sizes; art = sizes.map(() => h('canvas')); start.hidden = true; body.hidden = false; shut.clear(); draw();
       for (let i = 0; i < sizes.length && mine === turn; i++) { // one after another; each picture is drawn into the place that waits for it
-        const c = await renderPage(await doc.getPage(i + 1), 260 / Math.max(sizes[i].w, sizes[i].h)).catch(() => null);
+        const c = await renderPage(await doc.getPage(i + 1), 260 / Math.max(sizes[i].w, sizes[i].h), '#ffffff', 'print').catch(() => null);
         if (c) { art[i].width = c.width; art[i].height = c.height; art[i].getContext('2d').drawImage(c, 0, 0); }
       }
-    } catch (e) { if (mine === turn) problem(e); } finally { doc?.loadingTask.destroy(); }
+    } finally { doc?.loadingTask.destroy(); }
   }
 
   const name = (p) => (pages[p] ? num(p + 1) : 'empty');
@@ -86,10 +109,11 @@ export function bookMaker(root, { files = [] }) {
     template.hidden = !sewn(v); go.hidden = !!one; fronts.hidden = backs.hidden = !one; for (const b of buttons) b.disabled = true;
     try {
       const gap = unfilled({ fields: FIELDS }, v) ?? lacks(); if (gap) throw new UserError(gap);
-      const [H, W] = PAPER[v.paper], o = { W, H, per: inParts(v) ? Math.round(v.per) : 0, holes: sewn(v) ? Math.round(v.holes) : 0, rtl: v.rtl, marks: v.marks, m: mm(v.m), g: mm(v.g), t: mm(v.t), edge: mm(v.edge) };
+      const [H, W] = PAPER[v.paper], o = { W, H, per: inParts(v) ? Math.round(v.per) : 0, holes: sewn(v) ? Math.round(v.holes) : 0, rtl: v.rtl, marks: v.marks, m: told(v) ? 0 : mm(v.m), g: mm(v.g), t: mm(v.t), edge: mm(v.edge) };
       const all = layOut(pages, o), want = new Set(F.only.example() ? all.keys() : pageList(v.only, all.length, 'book', 'sheet')), sheets = all.filter((_, i) => want.has(i)), parts = Map.groupBy(sheets, (x) => x.s), empty = all.length * 4 - pages.length;
       now = { o, sheets, files: ready ? passes(sheets, one ? { letter: one.letter, dx: mm(one.dx), dy: mm(one.dy) } : printer) : null }; for (const b of buttons) b.disabled = !ready && (b === fronts || b === backs);
       info.append(h('div', { class: 'note' }, `${n2(pages.length, 'page')} on ${n2(all.length, 'sheet')} of paper${o.per ? `, in ${n2(all.at(-1).s + 1, 'section')}` : ''}.${empty ? ` ${n2(empty, 'empty page')} at the end.` : ''}${sheets.length < all.length ? ` ${num(sheets.length)} of the sheets chosen.` : ''}`));
+      if (tale?.lost) info.append(h('div', { class: 'note warn' }, `${n2(tale.lost, 'picture')} ${tale.lost === 1 ? 'is' : 'are'} missing, because the file only has a link to the internet for ${tale.lost === 1 ? 'it' : 'them'}.`));
       if (!o.per && all.length > 15) info.append(h('div', { class: 'note warn' }, `${num(all.length)} sheets are hard to fold and staple as one stack. "Several sections" suits a book of this size better.`));
       if (!ready) info.append(h('div', { class: 'note warn' }, 'Set up your printer first, so that BaiserKit knows how it turns the paper.'));
       const print = one ? [`Save the fronts and print them on ${v.paper} paper at "actual size" or 100%.`, 'Turn the whole stack over the same way as the test sheets and put it back into the printer.', 'Save the backs and print them with the same settings.', ...(sheets.length > 5 ? ['With many sheets, do this for a few at a time: fill in "Only these sheets". Then a paper jam can\'t spoil the rest.'] : [])]
@@ -103,13 +127,13 @@ export function bookMaker(root, { files = [] }) {
     } catch (e) { problem(e); }
   }
 
-  function button(label, make, cls) { const el = btn(label, async () => { if (!now) return; el.disabled = true; el.textContent = 'Working…'; err.hidden = true; try { save(await make(now, base(f.name))); } catch (e) { problem(e); } el.textContent = label; el.disabled = !now; }, { class: cls }); return el; }
+  function button(label, make, cls) { const el = btn(label, async () => { if (!now) return; el.disabled = true; el.textContent = 'Working…'; err.hidden = true; try { save(await make(now, base(src.name))); } catch (e) { problem(e); } el.textContent = label; el.disabled = !now; }, { class: cls }); return el; }
   const file = (label, i, end, cls) => button(label, ({ o, files }, to) => printable(f, files[i], o, `${to}-${end}.pdf`), cls);
   const go = file('Save the PDF', 0, 'book', 'btn main'), fronts = file('1. Save the fronts', 0, '1-fronts', 'btn main'), backs = file('2. Save the backs', 1, '2-backs', 'btn main');
   const template = button('Save the hole template', ({ o }, to) => holeTemplate(o, `${to}-holes.pdf`), 'btn'), buttons = [go, fronts, backs, template];
-  start.append(dropZone({ label: 'Drop a PDF to make a book of', accept: PDF, onfiles: open }));
-  const input = h('input', { type: 'file', hidden: true, accept: PDF, onchange: () => { open([...input.files]); input.value = ''; } });
-  body.append(h('div', { class: 'studio' }, info, h('div', { class: 'copyrow' }, go, fronts, backs, template, btn('Another PDF', () => input.click()), input), h('details', { open: true }, h('summary', {}, 'How to print and bind it'), steps), box, view), h('div', { class: 'side' }, F.paper.el, h('div', { class: 'field' }, h('label', { htmlFor: 'book-printer' }, 'Printer'), which), Object.entries(F).map(([k, x]) => k !== 'paper' && x.el)));
+  start.append(dropZone({ label: 'Drop a PDF, an AO3 story (HTML) or an EPUB', accept: BOOKS, onfiles: open }));
+  const input = h('input', { type: 'file', hidden: true, accept: BOOKS, onchange: () => { open([...input.files]); input.value = ''; } });
+  body.append(h('div', { class: 'studio' }, info, h('div', { class: 'copyrow' }, go, fronts, backs, template, btn('Another file', () => input.click()), input), h('details', { open: true }, h('summary', {}, 'How to print and bind it'), steps), box, view), h('div', { class: 'side' }, F.paper.el, h('div', { class: 'field' }, h('label', { htmlFor: 'book-printer' }, 'Printer'), which), Object.entries(F).map(([k, x]) => k !== 'paper' && x.el)));
   setUp();
   root.append(h('div', { class: 'studio' }, start, err, body));
   const unpaste = onPaste(open);

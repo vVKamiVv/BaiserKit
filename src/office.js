@@ -3,7 +3,7 @@ import { b64, bytesOf, clamp, deutf8, esc, fail, h, num, range, size, UserError 
 
 const MAX = 2 ** 28;
 // The files in a ZIP by name. A small one can hold far more than the memory does, so the sizes are added up first.
-async function unzip(f, want = () => true) {
+export async function unzip(f, want = () => true) {
   const { unzipSync } = await import('fflate'); let total = 0;
   try { return unzipSync(await bytesOf(f), { filter: (e) => want(e.name) && ((total += Math.max(e.originalSize, e.size)) <= MAX || fail(`Unpacked, "${f.name}" would be more than ${size(MAX)}, which is too much for this tool.`)) }); } catch (e) { if (e instanceof UserError) throw e; return fail(`"${f.name}" could not be opened. Old Office files (.doc, .xls, .ppt) and files with a password do not work.`); }
 }

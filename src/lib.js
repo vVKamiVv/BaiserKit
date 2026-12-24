@@ -404,10 +404,11 @@ export async function openPdf(f, password) {
     fail(`"${f.name}" could not be read as a PDF. It may be damaged.`);
   }
 }
-export async function renderPage(page, scale = 1.5, background = '#ffffff') {
+// intent 'print' draws a page as it is printed, and doesn't wait for the screen.
+export async function renderPage(page, scale = 1.5, background = '#ffffff', intent = 'display') {
   const vp = page.getViewport({ scale });
   const c = canvas(Math.max(1, vp.width), Math.max(1, vp.height));
-  await page.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: vp, background }).promise;
+  await page.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: vp, background, intent }).promise;
   return c;
 }
 export async function editPdf(f, password) {

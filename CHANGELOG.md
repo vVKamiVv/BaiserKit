@@ -28,6 +28,9 @@ features too.
   - **Printers that print one side at a time:** you print the fronts, turn the stack over and print the backs. Two test
     sheets show how your printer turns the paper, and BaiserKit remembers it. After that, every back is on the right
     front and the right way up.
+  - **Stories:** besides PDFs, it opens the HTML files that you can download from the Archive of Our Own (AO3), and EPUBs
+    without copy protection. It sets their text on book pages with page numbers, and you choose the font, letter size,
+    line height and white edge.
 - **GIF Maker:** single pictures can have their own time, for example to hold the last one longer. You can also put text
   on the GIF, and choose fewer colours for a smaller file.
 - **Updates:** BaiserKit can now look for a new version and install it. At the bottom of the home page, click "Check now",

@@ -6,7 +6,7 @@ import { chart, diffView } from '../views.js';
 import { presentation, viewer } from '../studios/pdfview.js';
 import { organizer } from '../studios/pdfpages.js';
 import { pdfEditor } from '../studios/pdfedit.js';
-import { bookMaker } from '../studios/book.js';
+import { bookMaker, BOOKS } from '../studios/book.js';
 
 const { tool, screen } = group('pdf');
 const lib = () => import('../pdf.js');
@@ -26,9 +26,9 @@ const FACES = [['sans', 'Helvetica'], ['serif', 'Times'], ['mono', 'Courier']];
 const SPOTS = [['bc', 'Bottom middle'], ['br', 'Bottom right'], ['bl', 'Bottom left'], ['tc', 'Top middle'], ['tr', 'Top right'], ['tl', 'Top left']];
 
 /* ---------- own screens ---------- */
-const X = (id, name, desc, mount, tags) => screen(id, name, desc, mount, { accept: PDF, tags });
+const X = (id, name, desc, mount, tags, accept = PDF) => screen(id, name, desc, mount, { accept, tags });
 X('pdf-editor', 'PDF Editor', 'Write, draw, highlight, sign, fill in forms and black out', pdfEditor('text'), 'edit change annotate fill');
-X('book-maker', 'Book Maker', 'Print a PDF as a booklet or a thick book in sections, to fold and bind', bookMaker, 'imposition signature bookbinding fold staple sew glue print');
+X('book-maker', 'Book Maker', 'Print a PDF, an AO3 story or an EPUB as a booklet or a thick book, to fold and bind', bookMaker, 'imposition signature bookbinding fold staple sew glue print html fanfiction archive ebook', BOOKS);
 X('pdf-studio', 'PDF Studio', 'The editor and the page organizer in one place', pdfEditor('all'), 'edit merge everything');
 X('pdf-annotate', 'Annotate PDF', 'Highlights, drawings, arrows and comments', pdfEditor('highlight'), 'comment note mark');
 X('pdf-sign', 'Sign PDF', 'Draw, type or load a signature and place it', pdfEditor('sign'), 'signature initials');
