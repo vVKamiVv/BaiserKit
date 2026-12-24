@@ -34,7 +34,7 @@ export async function* frames(s, times, width) {
 
 // The same, rough but light, for the timeline only. The graphics card would hold on to the big pictures these come from, which are gigabytes with many 4K videos.
 export async function* tiny(s, times, width) {
-  const [w, ht] = await shape(s.video), to = [Math.min(width, w), Math.max(1, Math.min(width, w) * (ht / w))].map(Math.round), first = await s.video.getFirstTimestamp();
+  const [w, ht] = await shape(s.video), k = Math.min(1, width / w, (2 * width) / ht), to = [w, ht].map((x) => Math.max(1, Math.round(x * k))), first = await s.video.getFirstTimestamp();
   let i = 0;
   for await (const x of new s.m.VideoSampleSink(s.video).samplesAtTimestamps(times.map((t) => Math.max(t, first)))) {
     const c = x && canvas(...to); if (x) { x.draw(g2d(c), 0, 0, ...to); x.close(); }
@@ -52,9 +52,10 @@ export async function opened(f, kind) {
   const own = await source(f, kind), first = await own.input.getFirstTimestamp(), late = first >= 0.1 ? first : 0; // a recording may begin at any time of its clock
   if (!(own.length > late && own.length - late <= 24 * HOUR)) fail(`"${f.name}" says that it is ${num((own.length - late) / HOUR, 0)} hours long. It may be damaged.`);
   const s = await rebox(own, kind, late), begin = s === own ? late : 0, hz = await s.audio?.getSampleRate(), sound = hz >= 3000 && hz <= 768000 && (await s.audio.getNumberOfChannels()) <= 32 && (await s.audio.canDecode()); // what an AudioBuffer can hold
-  if (kind === 'audio') { if (!sound) fail(`This app cannot read the sound in "${f.name}".`); return { f, s, box: s.f, begin, length: s.length, sound }; }
+  const load = s.video ? (await s.video.getCodedWidth()) * (await s.video.getCodedHeight()) : 0; // what a player decodes for each picture, also when only the sound is wanted
+  if (kind === 'audio') { if (!sound) fail(`This app cannot read the sound in "${f.name}".`); return { f, s, box: s.f, begin, length: s.length, sound, load }; }
   const [w, h] = await shape(s.video);
-  return { f, s, box: s.f, w, h, begin, length: s.length, sound, deaf: !!own.audio && !sound, rate: (await s.video.computePacketStats(200)).averagePacketRate };
+  return { f, s, box: s.f, w, h, load, begin, length: s.length, sound, deaf: !!own.audio && !sound, rate: (await s.video.computePacketStats(200)).averagePacketRate };
 }
 // Players cannot read TS files, and some recordings begin at a late time. An MP4 around the same pictures, not encoded again, solves both.
 async function rebox(s, kind, late) {
@@ -107,7 +108,15 @@ export function moved(p, c, t) {
 }
 export const MOST = 5000; // clips, texts or sounds
 // Every file that plays has a reader and a player of its own, so too many at the same moment would fill the memory. Says so, or gives undefined.
-export const crowded = (p) => [p.clips, p.texts, p.sounds].some((l) => l.length > MOST) ? `At most ${num(MOST)} clips, texts or sounds fit in one video.` : [[p.texts.filter((o) => o.src), 10, 'videos and pictures can be on top'], [p.sounds, 30, 'sounds can play']].filter(([l, most]) => l.some((o) => l.filter((x) => x.from <= o.from && o.from < x.to).length > most)).map(([, most, what]) => `At most ${most} ${what} at the same time.`)[0];
+export function crowded(p) {
+  const top = p.texts.filter((o) => o.src);
+  // The most there is of something at one moment. What ends then no longer counts.
+  const peak = (l, much) => { let now = 0, most = 0; for (const [, d] of l.flatMap((o) => [[o.from, much(o)], [o.to, -much(o)]]).sort(([a, x], [b, y]) => a - b || x - y)) most = Math.max(most, now += d); return most; };
+  if ([p.clips, p.texts, p.sounds].some((l) => l.length > MOST)) return `At most ${num(MOST)} clips, texts or sounds fit in one video.`;
+  if (peak(top, () => 1) > 10) return 'At most 10 videos and pictures can be on top at the same time.';
+  if (peak(p.sounds, () => 1) > 30) return 'At most 30 sounds can play at the same time.';
+  if (peak([...top, ...p.sounds], (o) => o.src.load ?? 0) > 10 * 3840 * 2160) return 'These videos are too large to play at the same time. Use fewer at once, or smaller ones.';
+}
 // How much of a clip is seen and heard, t seconds after it began.
 export const shade = (c, t, long = lasts(c)) => clamp(Math.min(c.fadeIn ? t / c.fadeIn : 1, c.fadeOut ? (long - t) / c.fadeOut : 1), 0, 1);
 // Pictures per second: those of the fastest video. Recordings with an uneven rate get 30 or 60.
@@ -220,7 +229,13 @@ export function keyed(pic, { key, range, soft }, plain = false) {
 // The pictures of a file at the given times. w and h: how big they are needed. Bigger than they are would only cost time.
 async function* shots(src, times, w, h) {
   const less = w < src.w && h < src.h && { width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) };
-  if (src.picture) { const full = await loadImage(src.f), c = less ? scaled(full, less.width, less.height) : full; if (c !== full) full.width = 0; for (let i = 0; i < times.length; i++) yield c; return; }
+  if (src.picture) {
+    let c = await loadImage(src.f);
+    // Made smaller by the processor, because the graphics card would hold on to every full picture.
+    if (less) { const full = c, g = g2d(c = canvas(less.width, less.height)); g.imageSmoothingQuality = 'high'; g.drawImage(full, 0, 0, c.width, c.height); full.width = 0; }
+    for (let i = 0; i < times.length; i++) yield c;
+    return;
+  }
   const first = await src.s.video.getFirstTimestamp();
   for await (const x of new src.s.m.CanvasSink(src.s.video, { ...less, ...(less && { fit: 'fill' }), poolSize: 2 }).canvasesAtTimestamps(times.map((t) => Math.max(t, first)))) yield x?.canvas;
 }

@@ -19,7 +19,7 @@ const number = (label, get, min, max, set) => {
 };
 
 export function videoEditor(root, { files = [] }) {
-  let p = copy(NEW), t = 0, pick = null, zoom = 1, px = 1, held = false, playing = false, last = 0, job = null, gone = false, drawn = 0, looks = false, hearing = Promise.resolve(), looking = hearing;
+  let p = copy(NEW), t = 0, pick = null, zoom = 1, px = 1, held = false, playing = false, last = 0, job = null, gone = false, drawn = 0, looked = 0, looks = false, hearing = Promise.resolve(), looking = hearing;
   const err = h('div', { class: 'error', hidden: true, role: 'alert' }), page = h('div', { class: 'studio', hidden: true, tabIndex: -1, style: { outline: 'none' } }), S = { class: 'btn small' }, urls = [];
   const problem = (e) => { err.textContent = e.message; err.hidden = false; };
   const fps = () => rate(p), snap = (x) => Math.round(x * fps()) / fps(), end = () => total(p);
@@ -299,7 +299,8 @@ export function videoEditor(root, { files = [] }) {
     if (gone) return src;
     if (src.picture && (drawn += src.picture.width * src.picture.height) > 5e8) fail(`There is no memory left for "${f.name}". Save this part first, then go on with the next.`);
     if (kind !== 'image') { src.thumbs = []; urls.push(src.url = URL.createObjectURL(src.box)); }
-    if (kind === 'video') looking = looking.then(() => gone || thumbs(src)); // one after another, because each has a decoder
+    // One after another, because each has a decoder. shortcut: only the first 300, about 2 MB of graphics memory each, use one picture for each file if someone needs more.
+    if (kind === 'video' && ++looked <= 300) looking = looking.then(() => gone || thumbs(src));
     if (src.sound) hearing = hearing.then(() => hear(src));
     return src;
   }

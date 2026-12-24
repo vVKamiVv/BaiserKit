@@ -149,7 +149,7 @@ screen, such as the Photo Editor, have no command.
   they take up the same space again. It removes them when you click **New video** or open another project.
 - **Limits of the Video Editor:** the finished video can be up to one hour long, and a GIF can have up to 900 pictures.
   At the same time, up to 10 videos and pictures can be on top of the main video, and up to 30 added sounds can play.
-  One subtitle file can have up to 3,000 subtitles.
+  With videos larger than 4K, it can be fewer. One subtitle file can have up to 3,000 subtitles.
 - **Making an MP4 video** needs an H.264 video encoder on your PC. Without one, BaiserKit saves a WebM video instead and
   tells you.
 - **Japanese text** in pictures is read in rows from left to right. Text in columns from top to bottom is left out.
