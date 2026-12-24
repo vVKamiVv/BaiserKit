@@ -52,6 +52,10 @@ anywhere. BaiserKit goes online only to look for a new version of itself and dow
 
 **Video Editor** and **Book Maker** aren't in version 0.1.1, which has the other 583 tools.
 
+**Book Maker** prepares a PDF, a story from the Archive of Our Own (AO3, saved as HTML) or an EPUB for printing, folding
+and binding. It makes one stapled booklet, or a thick book in several sections that you sew or glue. If your printer
+prints only one side at a time, two test sheets show how it turns the paper. Then every back lands on the right front.
+
 Some tools are made for people who translate, mod or port games:
 
 - **Text from Pictures** reads the words in pictures and scanned PDFs. **Read Screen Text** reads them in an open window
@@ -178,6 +182,8 @@ screen, such as the Photo Editor, have no command.
   With videos larger than 4K, it can be fewer. One subtitle file can have up to 3,000 subtitles.
 - **Making an MP4 video** needs an H.264 video encoder on your PC. Without one, BaiserKit saves a WebM video instead and
   tells you.
+- **Book Maker** can't get pictures that a story only links to on the internet. They are missing, and it tells you how
+  many. It can't open copy-protected EPUBs. Before you print a whole book, try a few sheets with **Only these sheets**.
 - **Japanese text** in pictures is read in rows from left to right. Text in columns from top to bottom is left out.
 
 ## For developers

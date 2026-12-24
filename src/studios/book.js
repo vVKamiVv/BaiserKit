@@ -42,9 +42,10 @@ const HOW = {
 
 export function bookMaker(root, { files = [] }) {
   const err = h('div', { class: 'error', hidden: true, role: 'alert' }), info = h('div', { role: 'status' }), steps = h('ol'), view = h('div', { class: 'studio' }), start = h('div', { class: 'panel' }), body = h('div', { class: 'split', hidden: true });
-  const F = Object.fromEntries(Object.entries(FIELDS).map(([k, d]) => [k, control(d, () => { stale ||= !!tale && SETS.has(k); clearTimeout(timer); timer = setTimeout(() => (stale ? setText() : draw()), stale ? 500 : 120); }, () => values())])), shut = new Map();
+  const F = Object.fromEntries(Object.entries(FIELDS).map(([k, d]) => [k, control(d, () => { stale ||= !!tale && SETS.has(k); soon(); }, () => values())])), shut = new Map();
+  const soon = () => { clearTimeout(timer); timer = setTimeout(() => (stale ? setText() : draw()), stale ? 500 : 120); };
   const values = () => ({ ...Object.fromEntries(Object.entries(F).map(([k, f]) => [k, f.get()])), told: !!tale }), problem = async (e) => { err.textContent = (await blame(e, src ? [src] : [])).message; err.hidden = false; if (!(e instanceof UserError)) console.error(e); };
-  let timer, src = null, tale = null, stale = false, f = null, pages = [], art = [], now = null, turn = 0; // src: the file as it was given, f: its pages as a PDF
+  let timer, src = null, tale = null, stale = false, f = null, pages = [], art = [], now = null, turn = 0; // src: the file as it was given, f: its pages as a PDF, null while a story is being set
 
   const printers = store.get('printers', []).filter((p) => typeof p?.name === 'string').map(({ name, letter, dx, dy }) => ({ name, letter: Object.hasOwn(LETTERS, letter) ? letter : '', dx: +dx || 0, dy: +dy || 0 }));
   let printer = store.get('printer', 'both'), lacks = () => null; // "both", "long" or the place in the list; what is wrong in the fields of the chosen one
@@ -55,7 +56,7 @@ export function bookMaker(root, { files = [] }) {
     if (!own() && printer !== 'long') printer = 'both';
     choices(); box.hidden = !own(); lacks = () => null; if (!own()) return;
     const def = OWN(own()), read = () => Object.fromEntries(Object.entries(mine).map(([k, x]) => [k, x.get()]));
-    const mine = Object.fromEntries(Object.entries(def).map(([k, d]) => [k, control(d, () => { if (!lacks()) { printers[printer] = read(); kept(); choices(); } clearTimeout(timer); timer = setTimeout(draw, 120); })]));
+    const mine = Object.fromEntries(Object.entries(def).map(([k, d]) => [k, control(d, () => { if (!lacks()) { printers[printer] = read(); kept(); choices(); } soon(); })]));
     lacks = () => unfilled({ fields: def }, read());
     box.open = !own().letter;
     const test = (label, backs) => button(label, ({ o }) => testSheets(o, backs, `test-${backs ? '2-backs' : '1-fronts'}.pdf`), 'btn');
@@ -80,9 +81,9 @@ export function bookMaker(root, { files = [] }) {
   // The text of a story on pages of half a sheet.
   async function setText() {
     const v = values(), [H, W] = PAPER[v.paper]; if (unfilled({ fields: FIELDS }, v)) { draw(); return; } // it says what is wrong
-    stale = false; const mine = ++turn;
-    for (const b of buttons) b.disabled = true; now = null; err.hidden = true; start.hidden = true; body.hidden = false; info.replaceChildren(h('div', { class: 'note' }, 'Setting the text…'));
-    try { const pdf = await storyPdf(tale, v, W / 2, H, 'story.pdf'); if (mine === turn) await show(pdf, mine); } catch (e) { if (mine === turn) problem(e); }
+    stale = false; f = null; const mine = ++turn;
+    start.hidden = true; body.hidden = false; draw();
+    try { const pdf = await storyPdf(tale, v, W / 2, H, 'story.pdf'); if (mine === turn) await show(pdf, mine); } catch (e) { if (mine === turn) { stale = true; problem(e); } }
   }
   async function show(next, mine, first) {
     let doc;
@@ -109,6 +110,7 @@ export function bookMaker(root, { files = [] }) {
     template.hidden = !sewn(v); go.hidden = !!one; fronts.hidden = backs.hidden = !one; for (const b of buttons) b.disabled = true;
     try {
       const gap = unfilled({ fields: FIELDS }, v) ?? lacks(); if (gap) throw new UserError(gap);
+      if (!f) { info.append(h('div', { class: 'note' }, 'Setting the text…')); return; }
       const [H, W] = PAPER[v.paper], o = { W, H, per: inParts(v) ? Math.round(v.per) : 0, holes: sewn(v) ? Math.round(v.holes) : 0, rtl: v.rtl, marks: v.marks, m: told(v) ? 0 : mm(v.m), g: mm(v.g), t: mm(v.t), edge: mm(v.edge) };
       const all = layOut(pages, o), want = new Set(F.only.example() ? all.keys() : pageList(v.only, all.length, 'book', 'sheet')), sheets = all.filter((_, i) => want.has(i)), parts = Map.groupBy(sheets, (x) => x.s), empty = all.length * 4 - pages.length;
       now = { o, sheets, files: ready ? passes(sheets, one ? { letter: one.letter, dx: mm(one.dx), dy: mm(one.dy) } : printer) : null }; for (const b of buttons) b.disabled = !ready && (b === fronts || b === backs);

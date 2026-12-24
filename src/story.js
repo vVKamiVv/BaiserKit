@@ -44,12 +44,13 @@ export async function story(f) {
 
 // w and h of a page in points, m: its margin in mm. The file's own style stays for things like italics and centred lines, but not for the letters, their size and the colours.
 export function storyPdf(tale, { font, size, line, margin }, w, h, name) {
-  const css = `body{text-align:justify}${tale.css}
+  const css = `body{text-align:justify}
 html{font-size:${size}pt!important;writing-mode:horizontal-tb!important}html,body{margin:0!important;padding:0!important;width:auto!important;height:auto!important}
 body,div,section,article,p,li,dl,dt,dd,blockquote{font-size:1rem!important;line-height:${line}!important;orphans:2;widows:2}html,body,body *{color:#000!important;background:none!important}
 body,body :not(pre,code,kbd,samp,tt){font-family:${font}!important}a{text-decoration:none!important}img{max-width:100%!important;max-height:${h / 72 * 25.4 - 2 * margin - 12}mm!important;height:auto!important}
 #chapters,#chapters .userstuff{padding:0!important}.meta dl.tags{text-align:left}.meta .tags dd{margin:-${line}rem 0 0 8rem!important}
-.book-part+.book-part,#chapters,#afterword,#chapters h2.heading{break-before:page}.book-title{break-after:page;text-align:center;padding-top:30%}.book-title h1{font-size:2rem;margin:0 0 1rem}
+.book-part+.book-part,#chapters,#afterword,#chapters h2.heading{break-before:page!important}.book-title{break-after:page;text-align:center;padding-top:30%}.book-title h1{font-size:2rem;margin:0 0 1rem}
 @page{margin:${margin}mm;@bottom-center{content:counter(page);font:.8rem ${font};color:#000}}@page:first{@bottom-center{content:none}}`;
-  return htmlToPdf(tale.body, name, { css, paper: `${w}pt ${h}pt`, margin });
+  // The file's style is in a block of its own, so that a broken one can't swallow this one.
+  return htmlToPdf(`<style>${tale.css}</style>${tale.body}`, name, { css, paper: `${w}pt ${h}pt`, margin });
 }
