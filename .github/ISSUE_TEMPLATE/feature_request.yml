@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        BaiserKit never goes online, so a tool that needs the internet can't be added.
+        BaiserKit's tools never go online, so a tool that needs the internet can't be added.
   - type: textarea
     id: idea
     attributes:

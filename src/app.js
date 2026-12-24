@@ -1,5 +1,5 @@
 import { catOf, cats, tools } from './registry.js';
-import { btn, fromDisk, h, store, toast } from './lib.js';
+import { btn, fromDisk, h, markdown, size, store, toast } from './lib.js';
 import { accepts, dropped, dropZone, mountForm } from './form.js';
 import './tools/images.js';
 import './tools/frames.js';
@@ -88,22 +88,53 @@ function home() {
     h('section', { class: 'hero' },
       h('div', { class: 'hero-index', 'aria-hidden': 'true', lang: 'ja' }, h('b', {}, '匠'), h('i', {}, '道具箱')),
       h('div', { class: 'hero-main' }, h('h1', {}, 'Your files', h('br'), 'stay ', h('em', {}, 'here.')),
-        h('p', {}, `${all.length} tools for images, PDFs, data, code, text and media. They all run on this PC, and the app has no network access.`),
+        h('p', {}, `${all.length} tools for images, PDFs, data, code, text and media. They all run on this PC, and none of them can go online.`),
         dropZone({ label: 'Drop a file to see what you can do with it', multiple: true, onfiles: offer })),
-      h('dl', { class: 'hero-side', style: { margin: 0 } }, stat('TOOLS', all.length), stat('FAVOURITES', favs().length), stat('NETWORK', 'Off'))),
-    h('div', { id: 'offer' }));
+      h('dl', { class: 'hero-side', style: { margin: 0 } }, stat('TOOLS', all.length), stat('FAVOURITES', favs().length), stat('NETWORK', h('span', { id: 'network' }, 'Off')))),
+    h('div', { id: 'news' }), h('div', { id: 'offer' }));
   if (favs().length) main.append(title('Favourites'), grid(byId(favs())));
   if (recent().length) main.append(title('Recent'), grid(byId(recent().slice(0, 8))));
   main.append(title('Start here'), grid(byId(START)), title('Categories'),
     h('div', { class: 'routes' }, cats.map((c) => h('a', { class: 'route', href: `#/all/${c.id}` }, h('span', { class: 'k', lang: 'ja', 'aria-hidden': 'true' }, c.kanji), h('strong', {}, c.name), h('span', { class: 'n' }, all.filter((t) => t.cat === c.id).length)))),
-    h('div', { id: 'menu' }));
-  drawMenu();
+    h('div', { id: 'menu' }), h('div', { id: 'updates' }));
+  drawMenu(); drawUpdates();
 }
 // The entry in the right-click menu of Windows. Only the packed app can have one, so elsewhere there is no answer.
 async function drawMenu(want) {
   const on = await window.desk?.menu(want), box = $('menu');
   if (box && typeof on === 'boolean') box.replaceChildren(title('Open from Windows'), h('p', { class: 'muted' }, on ? 'Right-click a file or folder and choose "Open in BaiserKit". Windows 11 shows it under "Show more options".' : 'Right-click a file or folder, choose BaiserKit, and pick a tool for it. This adds an entry to your Windows menu, for you only.'),
     btn(on ? 'Take it out of the right-click menu' : 'Add to the right-click menu', () => drawMenu(!on)));
+}
+// A new version stands at the top of the home page, the switch for it at the bottom. Only the packed app can update itself, so elsewhere there is no answer.
+let again;
+async function drawUpdates(what) {
+  const s = await window.desk?.update(what), news = $('news');
+  clearTimeout(again);
+  if (s?.updated) toast(`BaiserKit is now version ${s.version}.`, 5000);
+  if (!s || !news) return;
+  const on = store.get('updates', false), got = s.phase === 'loading' ? s.got / s.size : null, shown = s.phase !== 'idle' && !(/found|ready/.test(s.phase) && store.get('later', '') === s.to);
+  const said = s.said && h('p', { class: s.bad ? 'error' : 'muted', role: 'status' }, s.said);
+  $('network').textContent = on ? 'Updates only' : 'Off';
+  if (/loading|unpacking/.test(s.phase)) {
+    again = setTimeout(drawUpdates, 400);
+    // Only the numbers change, so that "Stop" keeps the focus.
+    if (news.dataset.phase === s.phase) { if (got !== null) { news.querySelector('progress').value = got; news.querySelector('small').textContent = `${size(s.got)} of ${size(s.size)}`; } return; }
+  }
+  news.dataset.phase = shown ? s.phase : '';
+  const at = document.activeElement?.closest('#news, #updates'), tag = document.activeElement?.tagName;
+  const go = (label, act, main) => btn(label, () => drawUpdates(act), { class: main ? 'btn main' : 'btn' }), later = btn('Not now', () => { store.set('later', s.to); drawUpdates(); });
+  const notes = s.phase === 'found' && s.notes && await markdown(s.notes);
+  news.replaceChildren(...(!shown ? [] : {
+    found: () => [title(`Version ${s.to} is out`, `You have ${s.version}`), notes && h('div', { class: 'panel news', tabindex: 0, 'aria-label': "What's new", innerHTML: notes }), said, h('div', { class: 'bar' }, go(`Download (${size(s.size)})`, 'load', true), later)],
+    loading: () => [title(`Downloading version ${s.to}`, size(s.size)), h('progress', { value: got, max: 1, 'aria-label': 'Download' }), h('div', { class: 'bar' }, go('Stop', 'stop'))],
+    unpacking: () => [title(`Unpacking version ${s.to}`), h('progress', { 'aria-label': 'Unpacking' })],
+    ready: () => [title(`Version ${s.to} is ready`), said, h('p', { class: 'muted' }, 'BaiserKit closes and opens again as the new version. Your favourites, recipes and settings stay.'), h('div', { class: 'bar' }, go('Restart and update', 'install', true), later)],
+  }[s.phase]()).filter(Boolean));
+  const box = h('input', { type: 'checkbox', checked: on, onchange: () => { store.set('updates', box.checked); drawUpdates(box.checked ? 'check' : undefined); } });
+  $('updates').replaceChildren(...[title('Updates', `You have version ${s.version}`), h('label', { class: 'check' }, box, 'Look for a new version each time BaiserKit starts'),
+    h('p', { class: 'muted' }, 'This is the only thing BaiserKit goes online for. It asks GitHub, which then sees your IP address, but nothing about you or your files. Nothing is downloaded before you say so.'),
+    !shown && said, btn('Check now', async (e) => { e.target.textContent = 'Checking…'; store.set('later', ''); await drawUpdates('check'); if (news.firstChild) news.scrollIntoView({ block: 'center', behavior: 'smooth' }); })].filter(Boolean));
+  if (at && !at.contains(document.activeElement)) at.querySelector(tag)?.focus({ preventScroll: true }); // the button that had the focus is a new one now
 }
 function listing(cat) {
   const c = cat && catOf(cat);
@@ -234,3 +265,4 @@ $('theme').addEventListener('click', () => stars(!location.hash.slice(2)));
 addEventListener('resize', () => stars(!location.hash.slice(2)));
 
 route();
+if (store.get('updates', false)) drawUpdates('check');

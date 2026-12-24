@@ -8,6 +8,7 @@ const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
 const { brotliDecompress } = require('node:zlib');
 const { expand, hand } = require('./disk.js');
+const updater = require('./updater.js');
 
 const SMOKE = !app.isPackaged && process.argv.includes('--smoke');
 // Everything after "--" is a command for cli.js. Chromium itself reads no switches there.
@@ -23,7 +24,7 @@ if (CLI) app.commandLine.appendSwitch('log-level', '3'); // Chromium's own remar
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
-// Two locks on "nothing leaves this PC": no name resolves, and onBeforeRequest below refuses every non-app URL.
+// Two locks on "no page goes online": no name resolves, and onBeforeRequest below refuses every non-app URL. Only updater.js goes online, without Chromium.
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
 // Without this a timer in a minimised window can ring up to a minute late.
 app.commandLine.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
@@ -141,6 +142,10 @@ ipcMain.handle('menu', fromKit(async (on) => {
   }
   return reg('query', `${PLACES[0]}\\command`, '/f', COMMAND, '/d', '/e').then(() => true, () => false);
 }));
+
+// Only the packed app can replace itself. Made at the first question, because it tidies up, which a second start of the app must not do.
+let updates;
+ipcMain.handle('update', fromKit((what) => (app.isPackaged ? (updates ??= updater({ dir: path.dirname(process.execPath), version: app.getVersion(), quit: () => app.quit() }))(what) : null)));
 
 // Files that Windows starts the app with: from the right-click menu, or dropped on BaiserKit.exe.
 const given = SMOKE || CLI ? [] : process.argv.slice(app.isPackaged ? 1 : 2).filter((a) => !a.startsWith('-') && existsSync(a)).map((a) => path.resolve(a));

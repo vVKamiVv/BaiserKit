@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('desk', {
   pickScreen: (id) => ipcRenderer.invoke('pick-screen', id),
   brotli: (bytes) => ipcRenderer.invoke('brotli', bytes),
   menu: (on) => ipcRenderer.invoke('menu', on),
+  update: (what) => ipcRenderer.invoke('update', what),
   titlebar: (color, symbol) => ipcRenderer.invoke('titlebar', color, symbol),
   // The Video Editor hands in the files of its edit and gets them back the next time. Gives true for each one that is on the disk.
   // The page must not name a place itself, so nothing of what it hands in is called.

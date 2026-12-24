@@ -8,6 +8,7 @@ const { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, u
 const http = require('node:http');
 const path = require('node:path');
 const { app } = require('electron');
+const updates = require('./updates.js');
 
 // Every way a page knows to reach another computer is tried, against listeners on this PC. None may arrive.
 async function quiet(win) {
@@ -136,7 +137,7 @@ module.exports = async (win, open) => {
     }
     const checks = [], every = process.env.EXACT || (!some && !part);
     for (const x of ['exact', 'exact-2', 'exact-3']) if (every || part === x) checks.push(...await run(readFileSync(path.join(__dirname, `${x}.js`), 'utf8')));
-    if (every || part === 'commands') checks.push(await handed(win, open), await quiet(win), ...await commands());
+    if (every || part === 'commands') checks.push(await handed(win, open), await quiet(win), ...(await Promise.all([commands(), updates(win)])).flat());
     if (checks.length) { checks.filter((c) => !c.ok).forEach((c) => report(c.name, c.got)); console.log(`${checks.length} exact checks`); }
     console.log(`${list.length} tools opened, ${bad.length} problems`);
   } catch (e) { report('test', e.stack ?? e); }
