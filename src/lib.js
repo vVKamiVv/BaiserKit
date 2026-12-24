@@ -44,8 +44,8 @@ export const fail = (msg) => { throw new UserError(msg); };
 export class UserError extends Error { name = 'UserError'; }
 // A file that was moved, locked or changed after it was chosen can't be read any more. The browser's own error doesn't say which one it is.
 export async function blame(e, files) {
-  // Chromium says "network error" when a file changes while it is read.
-  if (e instanceof DOMException ? /^Not(?:Readable|Found)Error$/.test(e.name) : e instanceof TypeError && e.message === 'network error') for (const f of files) {
+  // The error can be anything, for example when a file got shorter while it was read.
+  if (!(e instanceof UserError) && e?.name !== 'AbortError') for (const f of files) {
     try { await (f.size ? f.slice(0, 1) : f).arrayBuffer(); } catch { return new UserError(`"${f.path || f.name}" can't be read. Another program may be using it, or it was moved or changed after you chose it.`); }
   }
   return e;

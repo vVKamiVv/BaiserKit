@@ -252,21 +252,25 @@ canvas.model { display: block; width: 100%; height: min(68vh, 760px); border: 1p
 .canvas-wrap canvas { max-width: 100%; max-height: 72vh; display: block; }
 .frame-out { width: 100%; min-height: 60vh; border: 1px solid var(--soft); background: #fff; }
 
+.side > hr { width: 100%; border: 0; border-top: 1px solid var(--soft); }
+.side details > .fields { margin-top: .75rem; } .side summary { cursor: pointer; font-size: .82rem; }
+
 /* video editor */
 .tl { overflow-x: auto; border: 1px solid var(--soft); background: var(--well); scrollbar-width: thin; }
 .tl-in { position: relative; display: grid; gap: 4px; padding-bottom: 6px; user-select: none; touch-action: none; }
 .tl-ruler { position: relative; height: 24px; overflow: hidden; border-bottom: 1px solid var(--soft); cursor: pointer; }
 .tl-ruler span { position: absolute; bottom: 0; padding: 0 0 3px 5px; border-left: 1px solid var(--line); font: .68rem/1.4 var(--mono); color: var(--muted); }
-.tl-row { position: relative; height: 48px; } .tl-row.low { height: 26px; }
+.tl-row { position: relative; height: 62px; } .tl-row.low { height: 26px; }
 .tl-block { position: absolute; top: 0; height: 100%; padding: 0; overflow: hidden; border: 2px solid var(--line); background: var(--solid); color: var(--ink); text-align: left; cursor: grab; }
-.tl-block[aria-pressed="true"] { border-color: var(--accent); }
+.tl-block[aria-pressed="true"] { border-color: var(--accent); z-index: 1; } /* above a clip that blends into it: its end has to stay within reach */
 .low .tl-block { background: color-mix(in srgb, var(--accent) 18%, var(--solid)); }
-.tl-block canvas { display: block; pointer-events: none; }
-.tl-block span { position: absolute; left: 10px; bottom: 2px; padding: 0 .35rem; background: var(--solid); font: 600 .7rem/1.5 var(--mono); white-space: pre; pointer-events: none; }
+.tl-block canvas { display: block; pointer-events: none; } .low .tl-block canvas { opacity: .45; }
+.tl-block b { position: absolute; top: 0; bottom: 0; left: 0; background: linear-gradient(to bottom right, transparent 49.5%, var(--gold) 50%); opacity: .6; pointer-events: none; }
+.tl-block span { position: absolute; left: 10px; top: 2px; padding: 0 .35rem; background: var(--solid); font: 600 .7rem/1.5 var(--mono); white-space: nowrap; pointer-events: none; }
 .low .tl-block span { background: none; padding: 0; }
 .tl-block i { position: absolute; top: 0; bottom: 0; width: 8px; background: var(--gold); opacity: .35; cursor: ew-resize; }
 .tl-block i[data-edge="to"] { right: 0; } .tl-block:hover i, .tl-block[aria-pressed="true"] i { opacity: 1; }
-.tl-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent-ink); pointer-events: none; }
+.tl-head { position: absolute; z-index: 2; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent-ink); pointer-events: none; }
 .tl-clock { font: .85rem var(--mono); }
 
 /* folding tree */

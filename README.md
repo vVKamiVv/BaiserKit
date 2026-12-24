@@ -110,8 +110,8 @@ Before that, you can check that your ZIP is the same file as the one on the rele
 BaiserKit never goes online, so it can't tell you about a new version or update itself. To update, download the new ZIP
 from the same page, unpack it and use the new folder. You can then delete the old one.
 
-Your favourites, recipes and settings stay when you update or move the app. BaiserKit keeps them in another folder,
-`%APPDATA%\BaiserKit`.
+Your favourites, recipes and settings stay when you update or move the app, and so does your last edit in the Video
+Editor. BaiserKit keeps them all in another folder, `%APPDATA%\BaiserKit`.
 
 If you use the entry in the right-click menu, add it again after updating or moving, because it points to the old place.
 The button is at the bottom of the home page.
@@ -141,8 +141,15 @@ screen, such as the Photo Editor, have no command.
   file. To really remove something, use **Redact PDF**. It turns each page with a black box into a picture, so you can no
   longer select the text on that page. The file it saves has no bookmarks or attached files any more, and its form fields
   can't be filled in.
-- **Video Editor** saves the finished video, but not your edit. When you leave its page, the edit is gone. The video can
-  be up to one hour long, and a GIF can have up to 900 pictures.
+- **Video Editor** keeps your last edit when you leave its page or close BaiserKit, until you click **New video** or open
+  a project. For files on your PC, it remembers only where they are. If you move or delete one, BaiserKit names it the
+  next time and asks before it opens your edit without it.
+- **Save project** in the Video Editor saves one `.bkvideo` file. It holds your edit and copies of all its videos,
+  pictures and sounds. When you open it, BaiserKit copies these files to its own folder, `%APPDATA%\BaiserKit`, where
+  they take up the same space again. It removes them when you click **New video** or open another project.
+- **Limits of the Video Editor:** the finished video can be up to one hour long, and a GIF can have up to 900 pictures.
+  At the same time, up to 10 videos and pictures can be on top of the main video, and up to 30 added sounds can play.
+  One subtitle file can have up to 3,000 subtitles.
 - **Making an MP4 video** needs an H.264 video encoder on your PC. Without one, BaiserKit saves a WebM video instead and
   tells you.
 - **Japanese text** in pictures is read in rows from left to right. Text in columns from top to bottom is left out.

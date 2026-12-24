@@ -7,7 +7,7 @@ import { even, FALLBACK, fitted, formatOf, frames, shape, source } from '../vide
 import { FONTS } from '../fx.js';
 import { riff, vag } from '../game-sound.js';
 import { findLoops, tagLoop, wavLoop } from '../loops.js';
-import { cuesOf, drawSubs, KINDS as SUBS, readSubs, steps, writeSubs } from '../subtitles.js';
+import { cuesOf, drawSubs, KINDS as SUBS, readSubs, steps, SUB, writeSubs } from '../subtitles.js';
 import { each } from './images.js';
 import { seconds } from './project.js';
 import { synth, WAVES } from './utilities.js';
@@ -345,7 +345,7 @@ V('video-speed', 'Change Video Speed', 'Slow motion or time-lapse', { x: slide('
 }, 'slow motion fast forward timelapse', { go: 'Change the speed' });
 
 /* ---------- subtitles ---------- */
-const SUB = '.srt,.vtt,.ass,.ssa', subsOf = async (f) => readSubs(await textOf(f));
+const subsOf = async (f) => readSubs(await textOf(f));
 tool('subtitle-converter', 'Subtitle Converter', 'SRT, VTT and ASS into each other, and the timing moved or stretched', {
   f: many('Drop subtitles', SUB), to: pick('Save as', [['same', 'The same format'], ...Object.entries(SUBS)], 'srt'),
   how: pick('Timing', [['keep', 'As it is'], ['shift', 'Move it'], ['fit', 'Fit the first and the last line']]), by: numb('Move by (seconds)', 1, { when: (v) => v.how === 'shift', hint: 'A minus makes the subtitles come earlier.' }),
@@ -421,7 +421,7 @@ const G = tools.get('gif-maker');
 tool('gif-maker-media', 'Images to GIF', 'A moving GIF from pictures', G.fields, G.run, { tags: G.tags, go: G.go });
 
 /* ---------- screens of their own ---------- */
-screen('video-editor', 'Video Editor', 'Put clips and pictures together, cut them, and add text and music', videoEditor, { accept: VID, tags: 'cut trim split join merge timeline movie montage music text title fade' });
+screen('video-editor', 'Video Editor', 'Put clips and pictures together, cut them, and add text and music', videoEditor, { accept: `${VID},.bkvideo`, tags: 'cut trim split join merge timeline movie montage music text title fade transition overlay facecam picture in picture green screen chroma key crop subtitles project' });
 screen('screen-recorder', 'Screen Recorder', 'Record a screen or a window, with sound', screenRecorder, { tags: 'capture video desktop' });
 screen('webcam-recorder', 'Webcam Recorder', 'Record video with the camera of this PC', webcamRecorder, { tags: 'camera video selfie' });
 screen('voice-recorder', 'Voice Recorder', 'Record sound with the microphone', voiceRecorder, { tags: 'microphone audio dictate memo' });

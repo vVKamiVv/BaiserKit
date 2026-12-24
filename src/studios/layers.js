@@ -11,6 +11,8 @@ export const copyList = (l) => l.map((o) => ({ ...o, p: o.p?.map((q) => [...q]) 
 
 /* ---------- drawing ---------- */
 export const textStyle = (o) => ({ width: o.w, size: o.size, font: o.font, weight: o.bold ? 700 : 400, italic: o.italic, align: o.align, color: o.color, stroke: o.line ? o.lc : undefined, line: o.line, shadow: o.sh ? 'rgba(0,0,0,.55)' : undefined, lead: 1.2 });
+// The height that a text takes up.
+export const tall = (g, o) => paintText(g, o.text || ' ', { ...textStyle(o), draw: false }).height;
 const box = (g, o, r = 0) => { g.beginPath(); g.roundRect(o.x, o.y, o.w, o.h, Math.min(r, o.w / 2, o.h / 2)); };
 const smooth = (g, p) => { g.beginPath(); g.moveTo(...p[0]); if (p.length < 3) p.slice(1).forEach((q) => g.lineTo(...q)); else { for (let i = 1; i < p.length - 1; i++) g.quadraticCurveTo(...p[i], (p[i][0] + p[i + 1][0]) / 2, (p[i][1] + p[i + 1][1]) / 2); g.lineTo(...p.at(-1)); } if (p.length === 1) g.lineTo(p[0][0] + 0.01, p[0][1]); };
 // Changes the pixels that are already on the canvas under the box.
@@ -66,6 +68,7 @@ export function history(get, set) {
     undo() { if (past.length) { next.push(now); now = past.pop(); set(now); } },
     redo() { if (next.length) { past.push(now); now = next.pop(); set(now); } },
     reset() { past = []; next = []; now = get(); },
+    back() { set(now); }, // drops what was changed since the last push
   };
 }
 // Ctrl+Z, Ctrl+Y and Delete for a whole studio, but not while someone types.
@@ -90,7 +93,7 @@ const PROPS = { size: ['Size', 6, 240], width: ['Thickness', 0, 60], radius: ['R
 
 // opts: view() -> { x, y, w, h } of the document to show; base(g) paints it; change() after a finished change; picked(o) when the
 // selection changes; tap(tool, x, y) returns true when it dealt with a click itself; skip(o) is true for things that do not show now;
-// max: biggest zoom that "fit" may use; tall: how much of the window's height it may use; start: other defaults; hide: properties to leave out; fonts.
+// paint(g, o) draws a thing in place of the usual way; max: biggest zoom that "fit" may use; tall: how much of the window's height it may use; start: other defaults; hide: properties to leave out; fonts.
 export function board(opts) {
   const cv = h('canvas', { tabIndex: 0, 'aria-label': 'Drawing area. Pick an item in the layer list to work on it with the arrow keys.', style: { maxWidth: 'none', maxHeight: 'none', touchAction: 'none' } }), wrap = h('div', { class: 'canvas-wrap', style: { maxHeight: '78vh', placeItems: 'safe center' } }, cv), side = h('div', { class: 'fields' });
   const b = { list: [], sel: null, tool: 'select', zoom: 1, guide: null, ratio: 0, el: wrap, side, cv };
@@ -114,7 +117,7 @@ export function board(opts) {
     const [lx, ly] = rot(x - cx, y - cy, -a);
     let l = -s.w / 2, t = -s.h / 2, r = -l, d = -t;
     if (hx === 0) l = Math.min(lx, r - min); if (hx === 1) r = Math.max(lx, l + min); if (hy === 0) t = Math.min(ly, d - min); if (hy === 1) d = Math.max(ly, t + min);
-    const keep = o.t === 'crop' ? b.ratio : ['image', 'text'].includes(o.t) && corner && !free ? s.w / s.h : free && corner ? 1 : 0;
+    const keep = o.t === 'crop' ? b.ratio : ['image', 'text', 'layer'].includes(o.t) && corner && !free ? s.w / s.h : free && corner ? 1 : 0;
     if (keep) {
       let w = r - l, ht = d - t;
       if (hy === 0.5 || (corner && w / ht > keep)) ht = w / keep; else w = ht * keep;
@@ -143,7 +146,7 @@ export function board(opts) {
     const K = cv.width / view.w;
     g.setTransform(K, 0, 0, K, -view.x * K, -view.y * K);
     g.save(); opts.base(g); g.restore();
-    b.list.forEach((o) => { if (o.t === 'text') o.h = paintText(g, o.text || ' ', { ...textStyle(o), draw: false }).height; if (!opts.skip?.(o)) paint(g, o); });
+    b.list.forEach((o) => { if (opts.skip?.(o)) return; if (o.t === 'text') o.h = tall(g, o); (opts.paint ?? paint)(g, o); });
     if (b.guide) outline(g, b.guide); else if (b.sel && !opts.skip?.(b.sel)) outline(g, b.sel);
   }
   function outline(g, o) {

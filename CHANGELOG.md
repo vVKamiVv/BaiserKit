@@ -9,9 +9,18 @@ features too.
 ### Added
 
 - **Video Editor:** a new tool that joins videos and pictures into one video. On a timeline, you can cut, shorten, move,
-  copy and delete them, and undo each change. Videos can have their own speed and volume, and videos and pictures can
-  fade in and out. You can put text on the picture for part of the video, and one music file under all of it. Play the
-  result first, then save it as MP4, WebM or GIF. The edit itself isn't saved: it is gone when you leave the page.
+  copy and delete them, and undo each change. Play the result first, then save it as MP4, WebM or GIF.
+  - **Clips:** each video can have its own speed and volume. You can fade videos and pictures in and out, zoom in on a
+    part, turn or mirror them, and change their brightness, contrast and saturation. One clip can crossfade, slide or
+    wipe into the next.
+  - **On top:** place videos and pictures anywhere on the main video, for example a facecam or a logo, and change their
+    size. A green screen can be removed. Up to 10 can be on top at the same time.
+  - **Text:** it can fade, slide or pop in and out. Subtitle files (SRT, VTT, ASS, SSA) become texts on the timeline.
+  - **Sound:** one music file plays under the whole video. It can turn itself down while something else has sound. You
+    can also place other sounds anywhere, up to 30 at the same time, and cut and fade each one. The timeline shows
+    sound as waves.
+  - **Projects:** your last edit is still there when you open the Video Editor again, even after you close BaiserKit.
+    You can also save it as a project file (`.bkvideo`), which holds copies of all its videos, pictures and sounds.
 - **GIF Maker:** single pictures can have their own time, for example to hold the last one longer. You can also put text
   on the GIF, and choose fewer colours for a smaller file.
 
@@ -22,6 +31,7 @@ features too.
 - **Highlighting:** the selected search result, the open tab in CSV Studio, the chosen filter in the Photo Editor and the
   chosen colours in Screenshot Studio are now highlighted. Before, they looked like the others.
 - **Files that can't be read:** the message now also names the file when it changes while BaiserKit reads it.
+- **Subtitle files:** odd files, for example with many thousands of empty lines, no longer make BaiserKit hang.
 
 ## v0.1.1 — 2026-12-23
 

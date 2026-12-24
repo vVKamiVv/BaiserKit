@@ -2,6 +2,7 @@ const { app, BrowserWindow, desktopCapturer, ipcMain, Menu, net, protocol, sessi
 const { execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { existsSync, readFileSync } = require('node:fs');
+const { readFile, rename, stat, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
@@ -119,6 +120,15 @@ ipcMain.handle('pick-screen', fromKit((id) => { captureSource = id; }));
 // Chromium has no Brotli unpacker for pages. WOFF2 fonts need one. The limit stops a small file from filling the memory.
 ipcMain.handle('brotli', fromKit((bytes) => promisify(brotliDecompress)(bytes, { maxOutputLength: 128 * 1024 ** 2 })));
 ipcMain.handle('titlebar', fromKit((color, symbolColor) => win.setTitleBarOverlay({ color, symbolColor, height: 44 })));
+
+// Where the files of the last edit in the Video Editor are. The page never names a place itself: it gets back only what someone gave it before.
+const KEPT = path.join(app.getPath('userData'), 'video-files.json');
+ipcMain.handle('keep', fromKit(async (paths) => { await writeFile(`${KEPT}.new`, JSON.stringify(paths)); await rename(`${KEPT}.new`, KEPT); })); // never half a list
+ipcMain.handle('kept', fromKit(async () => {
+  const paths = await readFile(KEPT, 'utf8').then(JSON.parse).catch(() => null);
+  const there = await Promise.all((Array.isArray(paths) ? paths : []).map((full, i) => stat(full).then((s) => s.isFile() && { full, rel: i }, () => null)));
+  return hand(win.webContents, there.filter(Boolean)); // the numbers of those that are still there
+}));
 
 // "Open in BaiserKit" in the right-click menu of files and folders, for this user only. It names this BaiserKit.exe, so after the app has moved it counts as off.
 const PLACES = ['*', 'Directory'].map((x) => `HKCU\\Software\\Classes\\${x}\\shell\\BaiserKit`), COMMAND = `"${process.execPath}" "%1"`;

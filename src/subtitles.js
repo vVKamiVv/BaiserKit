@@ -9,7 +9,7 @@ function stamp(t, digits, sep, short) {
   return `${short ? h : p(h)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}${sep}${String(n % one).padStart(digits, '0')}`;
 }
 const TIMES = { srt: (t) => stamp(t, 3, ','), vtt: (t) => stamp(t, 3, '.'), ass: (t) => stamp(t, 2, '.', true) };
-export const KINDS = { srt: 'SRT', vtt: 'WebVTT', ass: 'ASS' };
+export const KINDS = { srt: 'SRT', vtt: 'WebVTT', ass: 'ASS' }, SUB = '.srt,.vtt,.ass,.ssa';
 
 /* ---------- reading ---------- */
 const bgr = (x) => `#${(x.match(/[\da-f]+/i)?.[0] ?? '').padStart(6, '0').slice(-6).replace(/(..)(..)(..)/, '$3$2$1').toLowerCase()}`;
@@ -19,7 +19,7 @@ function fromCodes(raw) {
   const close = (tag) => { const i = open.lastIndexOf(tag); if (i < 0) return; const above = open.splice(i); text += above.reverse().map((x) => `</${x}>`).join(''); for (const x of above.reverse().slice(1)) { open.push(x); text += `<${x}>`; } };
   for (const [i, piece] of raw.split(/\{([^{}\\]*\\[^{}]*)\}/).entries()) {
     if (i % 2 === 0) { if (!drawing) text += piece; continue; }
-    for (const [, key, val] of piece.replace(/\\t\([^]*?\)(?=\\|$)/g, '').matchAll(/\\(an|1?c(?=&|$|\\)|[aibup](?=-?\d|\\|$)|r)([^\\]*)/g)) {
+    for (const [, key, val] of piece.replace(/\\t\([^]{0,500}?\)(?=\\|$)/g, '').matchAll(/\\(an|1?c(?=&|$|\\)|[aibup](?=-?\d|\\|$)|r)([^\\]*)/g)) {
       if (key === 'an') at = +val || at;
       else if (key === 'a') at = { 1: 1, 2: 2, 3: 3, 5: 7, 6: 8, 7: 9, 9: 4, 10: 5, 11: 6 }[+val] ?? at;
       else if (key === 'p') drawing = +val > 0;
@@ -72,7 +72,7 @@ function readAss(text) {
 }
 // Gives { kind, parts }: the cues in the order of the file, with everything between them as it stood there.
 export function readSubs(text) {
-  const t = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n'), kind = /^WEBVTT/.test(t) ? 'vtt' : /^\s*\[(?:Script Info|Events|V4\+? Styles)\]/im.test(t) ? 'ass' : 'srt';
+  const t = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n'), kind = /^WEBVTT/.test(t) ? 'vtt' : /^[ \t]*\[(?:Script Info|Events|V4\+? Styles)\]/im.test(t) ? 'ass' : 'srt';
   const parts = { srt: readSrt, vtt: readVtt, ass: readAss }[kind](t);
   return parts.some((x) => x.text !== undefined) ? { kind, parts } : fail('There are no subtitles in this file. SRT, VTT and ASS files work.');
 }
