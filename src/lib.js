@@ -420,13 +420,13 @@ export async function editPdf(f, password) {
 export async function newPdf() { return (await import('pdf-lib')).PDFDocument.create(); }
 export const savePdf = async (doc, name) => file(await doc.save(), name);
 // "1-3, 5, 8-" -> [0, 1, 2, 4, 7, ...]. Order and repeats are kept.
-export function pageList(spec, count) {
+export function pageList(spec, count, what = 'PDF', one = 'page') {
   if (!spec.trim() || /^all$/i.test(spec.trim())) return range(count);
   return spec.split(/[,;\s]+/).filter(Boolean).flatMap((part) => {
     const m = part.match(/^(\d+)?(-)?(\d+)?$/);
-    if (!m || (!m[1] && !m[3])) fail(`"${part}" is not a page or a range like 2-5.`);
+    if (!m || (!m[1] && !m[3])) fail(`"${part}" is not a ${one} or a range like 2-5.`);
     const a = +(m[1] ?? 1), b = m[2] ? +(m[3] ?? count) : a;
-    if (a < 1 || b < 1 || a > count || b > count) fail(`This PDF has ${count} page${count === 1 ? '' : 's'}, so "${part}" is out of range.`);
+    if (a < 1 || b < 1 || a > count || b > count) fail(`This ${what} has ${count} ${one}${count === 1 ? '' : 's'}, so "${part}" is out of range.`);
     return range(Math.abs(b - a) + 1, (i) => (b >= a ? a + i : a - i) - 1);
   });
 }

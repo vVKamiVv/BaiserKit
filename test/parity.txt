@@ -157,6 +157,7 @@ pdf-change-password
 pdf-restrict
 pdf-n-up
 pdf-booklet
+book-maker
 pdf-crop
 pdf-resize
 pdf-margins

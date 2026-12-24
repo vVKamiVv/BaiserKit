@@ -1,9 +1,9 @@
 <h1 align="center">ベーゼ BaiserKit</h1>
 
-<p align="center"><b>584 tools for your files in one Windows app. None of them can go online.</b></p>
+<p align="center"><b>585 tools for your files in one Windows app. None of them can go online.</b></p>
 
 <p align="center">
-  <img alt="Tools: 584" src="https://img.shields.io/badge/tools-584-e5c07b?style=flat-square&labelColor=0b0e1a">
+  <img alt="Tools: 585" src="https://img.shields.io/badge/tools-585-e5c07b?style=flat-square&labelColor=0b0e1a">
   <img alt="System: Windows" src="https://img.shields.io/badge/system-Windows-d92b6b?style=flat-square&labelColor=0b0e1a">
   <img alt="Network: only for updates" src="https://img.shields.io/badge/network-only_for_updates-e5c07b?style=flat-square&labelColor=0b0e1a">
   <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-d92b6b?style=flat-square&labelColor=0b0e1a">
@@ -38,7 +38,7 @@ anywhere. BaiserKit goes online only to look for a new version of itself and dow
 | Category | Tools | Some of them |
 |---|---|---|
 | **Images** | 102 | Photo Editor, Image Converter, Image Compressor, Remove Background, Text from Pictures, 3D Model Viewer |
-| **PDF** | 63 | PDF Editor, Merge PDFs, Split PDF, Sign PDF, Redact PDF, Compress PDF, Word to PDF |
+| **PDF** | 64 | PDF Editor, Merge PDFs, Split PDF, Book Maker, Sign PDF, Redact PDF, Compress PDF, Word to PDF |
 | **Data** | 38 | CSV Studio, JSON Studio, CSV Chart, CSV to JSON, YAML ⇄ JSON |
 | **Developer** | 87 | Regex Tester, Hash Generator, SQL Formatter, Hex Viewer, Frame Time Report |
 | **Text** | 63 | Word Counter, Case Converter, Markdown Editor, Text Diff, Translation Check |
@@ -50,7 +50,7 @@ anywhere. BaiserKit goes online only to look for a new version of itself and dow
 | **Security** | 19 | Password Generator, Encrypt File, TOTP Generator, EXIF Remover |
 | **Media** | 39 | Video Editor, Audio Trimmer, Video Converter, Compress Video, Screen Recorder, Loop Finder, Burn In Subtitles |
 
-**Video Editor** isn't in version 0.1.1, which has the other 583 tools.
+**Video Editor** and **Book Maker** aren't in version 0.1.1, which has the other 583 tools.
 
 Some tools are made for people who translate, mod or port games:
 

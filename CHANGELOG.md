@@ -21,6 +21,10 @@ features too.
     sound as waves.
   - **Projects:** your last edit is still there when you open the Video Editor again, even after you close BaiserKit.
     You can also save it as a project file (`.bkvideo`), which holds copies of all its videos, pictures and sounds.
+- **Book Maker:** a new tool that prepares a PDF for printing, folding and binding: as one stapled booklet, or as a thick
+  book in several folded sections that you sew or glue. You see the front and back of every sheet before you print. It
+  adds marks for folding and binding, makes a template for the sewing holes, and evens out inner pages that would stick
+  out after folding. Books that read from right to left work too.
 - **GIF Maker:** single pictures can have their own time, for example to hold the last one longer. You can also put text
   on the GIF, and choose fewer colours for a smaller file.
 - **Updates:** BaiserKit can now look for a new version and install it. At the bottom of the home page, click "Check now",

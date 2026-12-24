@@ -322,10 +322,11 @@ export function refit(page, w, h, k, dx, dy) {
   for (const key of ['MediaBox', 'CropBox']) node.set(N(key), context.obj([0, 0, n(w), n(h)]));
   for (const key of ['BleedBox', 'TrimBox', 'ArtBox']) node.delete(N(key));
 }
-// The pages of src as pieces to place on sheets of doc: { w, h, draw(page, x, y, k) } in seen units.
-export async function pieces(doc, src) {
+// The pages of src as pieces to place on sheets of doc: { w, h, draw(page, x, y, k) } in seen units. want: only these pages.
+export async function pieces(doc, src, want) {
   await flatten(src);
-  return Promise.all(src.getPages().map(async (p) => {
+  return Promise.all(src.getPages().map(async (p, i) => {
+    if (want && !want.has(i)) return null;
     const v = visual(p), b = box(p), form = p.node.Contents() && await doc.embedPage(p, { left: b.x, bottom: b.y, right: b.x + b.w, top: b.y + b.h }, v.back);
     return { w: v.w, h: v.h, draw: (page, x, y, k) => { if (form) page.drawPage(form, { x, y, xScale: k, yScale: k }); } };
   }));

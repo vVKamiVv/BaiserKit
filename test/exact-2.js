@@ -405,5 +405,32 @@
 
   await is('A sound file of nothing but empty parts', (async () => { const t = performance.now(); await riff(at3(...L.range(20000, () => part('x', [])))); return performance.now() - t < 3000; })(), true);
 
+  /* ---------- Book Maker: the paper is folded by calculation, and the book is read page by page ---------- */
+  {
+    const K = await import('/book.js'), a4 = { W: 841.89, H: 595.28, per: 0, rtl: false, m: 0, g: 0, t: 0, edge: K.mm(15), holes: 0, marks: true }, same = (n) => L.range(n, () => ({ w: 595.28, h: 841.89 }));
+    const half = (o, side, right) => side.pages.find((x) => (x.x + (595.28 * x.k) / 2 > o.W / 2) === right)?.p ?? -1;
+    // A sheet lies with its front down and is folded: the right half of the front is seen first, then what is behind it. The left half comes after all sheets inside.
+    const readBook = (o, sheets) => Object.values(Object.groupBy(sheets, (x) => x.s)).flatMap((l) => { const first = !o.rtl; return [...l.flatMap((x) => [half(o, x.front, first), half(o, x.back, !first)]), ...l.toReversed().flatMap((x) => [half(o, x.back, first), half(o, x.front, !first)])]; });
+    const wrong = [];
+    for (let n = 1; n <= 90; n++) for (const per of [0, 1, 3, 4, 7]) for (const rtl of [false, true]) {
+      const o = { ...a4, per, rtl, t: 0.3, g: 5 }, sheets = K.layOut(same(n), o), got = readBook(o, sheets), of = sheets.map((x) => x.of);
+      if (got.join() !== L.range(Math.ceil(n / 4) * 4, (i) => (i < n ? i : -1)).join() || (per && Math.max(...of) > per) || Math.max(...of) - Math.min(...of) > 1) wrong.push([n, per, rtl]);
+    }
+    await is('Book Maker: every folded book reads in order', wrong.join(' / '), '');
+    const thick = K.layOut(same(64), { ...a4, t: 1, g: 6 }), far = (x) => [x.front, x.back].flatMap((s) => s.pages.map((q) => (q.x > a4.W / 2 ? q.x - a4.W / 2 : a4.W / 2 - q.x - 595.28 * q.k).toFixed(3)));
+    await is('Book Maker: inner sheets sit closer to the fold, by one thickness each', thick.map((x) => [...new Set(far(x))].join('/')).join(), L.range(16, (i) => (6 + 15 - i).toFixed(3)).join());
+    await is('Book Maker: and stay on the paper', thick.every((x) => [x.front, x.back].every((s) => s.pages.every((q) => q.x > -0.01 && q.y > -0.01 && q.x + 595.28 * q.k < a4.W + 0.01 && q.y + 841.89 * q.k < a4.H + 0.01))), true);
+    await is('Book Maker: holes', K.holesAt({ ...a4, holes: 3 }).map((y) => (y / K.mm(1)).toFixed(1)).join(), '15.0,105.0,195.0');
+    await refuses('Book Maker: edges larger than the paper', () => K.layOut(same(4), { ...a4, g: 400 })); await refuses('Book Maker: holes off the paper', () => K.layOut(same(4), { ...a4, holes: 3, edge: 300 }));
+    // The PDF itself: where the words of each page are, seen the way it is printed.
+    const story = await (async () => { const d = await L.newPdf(); for (let i = 1; i <= 10; i++) d.addPage([300, 400]).drawText(`p${i}`, { x: 20, y: 370, size: 12 }); return L.savePdf(d, 'story.pdf'); })();
+    const spots = async (f) => { const d = await L.openPdf(f), all = []; for (let i = 1; i <= d.numPages; i++) all.push((await (await d.getPage(i)).getTextContent()).items.filter((x) => x.str).map((x) => `${x.str}${x.transform[4] > a4.W / 2 ? 'R' : 'L'}${x.transform[0] > 0 ? '' : '!'}`).sort().join(' ')); d.loadingTask.destroy(); return all.join(' / '); };
+    const booklet = K.layOut(L.range(10, () => ({ w: 300, h: 400 })), a4), sides = booklet.flatMap((x) => [x.front, x.back]);
+    await is('Book Maker: the PDF', K.printable(story, sides, a4, 'x.pdf').then(spots), 'p1R / p2L / p10L p3R / p4L p9R / p5R p8L / p6L p7R');
+    await is('Book Maker: one side turned round', K.printable(story, [{ ...sides[3], turned: true }], a4, 'x.pdf').then(spots), 'p4R! p9L!');
+    const few = await K.printable(story, [sides[0]], a4, 'x.pdf'); await is('Book Maker: only the pages that are printed go into the file', Promise.all(['p1', 'p2'].map((w) => T.hidden(few, w))).then((x) => x.map(Boolean).join()), 'true,false');
+    await is('Book Maker: hole template', K.holeTemplate({ ...a4, holes: 3 }, 'h.pdf').then(T.pdfText).then((x) => ['15 mm', '105 mm', '195 mm', 'Top'].every((w) => x.text.includes(w)) && x.pages), 1);
+  }
+
   return out;
 })();
