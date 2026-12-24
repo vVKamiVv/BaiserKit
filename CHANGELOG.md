@@ -4,7 +4,7 @@ What changed in each release, grouped by type as in [Keep a Changelog](https://k
 numbers don't strictly follow [Semantic Versioning](https://semver.org): a patch release (the last number) can add small
 features too.
 
-## Unreleased
+## v0.1.2 — 2026-12-24
 
 ### Added
 

@@ -50,8 +50,6 @@ anywhere. BaiserKit goes online only to look for a new version of itself and dow
 | **Security** | 19 | Password Generator, Encrypt File, TOTP Generator, EXIF Remover |
 | **Media** | 39 | Video Editor, Audio Trimmer, Video Converter, Compress Video, Screen Recorder, Loop Finder, Burn In Subtitles |
 
-**Video Editor** and **Book Maker** aren't in version 0.1.1, which has the other 583 tools.
-
 **Book Maker** prepares a PDF, a story from the Archive of Our Own (AO3, saved as HTML) or an EPUB for printing, folding
 and binding. It makes one stapled booklet, or a thick book in several sections that you sew or glue. If your printer
 prints only one side at a time, two test sheets show how it turns the paper. Then every back lands on the right front.
@@ -86,10 +84,10 @@ You need 64-bit Windows 10 or 11. The download is about 210 MB, and the unpacked
 brings its own browser engine. There is no installer.
 
 1. Open the page of the [latest release](https://github.com/vVKamiVv/BaiserKit/releases/latest). Under **Assets**, click
-   the file that ends in `-windows-x64.zip`, for example `BaiserKit-0.1.1-windows-x64.zip`.
+   the file that ends in `-windows-x64.zip`, for example `BaiserKit-0.1.2-windows-x64.zip`.
 2. Right-click the downloaded ZIP in File Explorer, choose **Extract All…** and pick any folder. BaiserKit can't run from
    inside the ZIP.
-3. In the folder you picked, open `BaiserKit-0.1.1` (the number is the version) and start **BaiserKit.exe**.
+3. In the folder you picked, open `BaiserKit-0.1.2` (the number is the version) and start **BaiserKit.exe**.
 
 ### If Windows shows a warning
 
@@ -105,15 +103,15 @@ Before that, you can check that your ZIP is the same file as the one on the rele
 3. Type this command and press Enter. If your ZIP has another name, type that name instead:
 
    ```
-   certutil -hashfile BaiserKit-0.1.1-windows-x64.zip SHA256
+   certutil -hashfile BaiserKit-0.1.2-windows-x64.zip SHA256
    ```
 
 4. Compare the number that appears with the one in `SHA256SUMS.txt`. If they differ, delete the ZIP and download it again.
 
 ### Updating and moving
 
-BaiserKit can look for a new version and install it. This isn't in version 0.1.1 or older. The first version that has it
-isn't out yet, and you will have to download that one by hand.
+BaiserKit can look for a new version and install it. Version 0.1.1 and older can't do this, so from there you have to
+update by hand once.
 
 To update by hand, follow the steps under [Get it](#get-it) again and use the new folder. You can then delete the old one.
 
