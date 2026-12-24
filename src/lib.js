@@ -287,7 +287,8 @@ export function cover(c, w, height, fx = 0.5, fy = 0.5) {
   return out;
 }
 export const crop = (c, x, y, w, height) => { const out = canvas(w, height); out.getContext('2d').drawImage(c, -Math.round(x), -Math.round(y)); return out; };
-export async function gif(frames, { delay = 200, loop = true, name = 'animation.gif', progress } = {}) {
+// delay is the time of every picture in ms, or a list with the time of each one.
+export async function gif(frames, { delay = 200, loop = true, colors = 256, name = 'animation.gif', progress } = {}) {
   const { GIFEncoder, quantize, applyPalette } = await import('gifenc');
   const enc = GIFEncoder();
   for (const [i, c] of frames.entries()) {
@@ -295,10 +296,10 @@ export async function gif(frames, { delay = 200, loop = true, name = 'animation.
     let clear = false;
     for (let p = 3; p < data.length; p += 4) if (data[p] < 128) { clear = true; break; }
     const format = clear ? 'rgba4444' : 'rgb565';
-    const palette = quantize(data, 256, { format, oneBitAlpha: clear });
+    const palette = quantize(data, colors, { format, oneBitAlpha: clear });
     const index = applyPalette(data, palette, format);
     const t = clear ? palette.findIndex((p) => p[3] === 0) : -1;
-    enc.writeFrame(index, c.width, c.height, { palette, delay, repeat: loop ? 0 : -1, transparent: t >= 0, transparentIndex: Math.max(0, t), dispose: t >= 0 ? 2 : -1 });
+    enc.writeFrame(index, c.width, c.height, { palette, delay: Array.isArray(delay) ? delay[i] : delay, repeat: loop ? 0 : -1, transparent: t >= 0, transparentIndex: Math.max(0, t), dispose: t >= 0 ? 2 : -1 });
     progress?.((i + 1) / frames.length);
     await tick();
   }

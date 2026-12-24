@@ -122,6 +122,12 @@
     const clear = async (a) => L.encode(box(40, 40, [0, 0, 40, 40], `rgba(200, 0, 0, ${a})`), 'png', 100, 'c');
     await says('Pictures that differ only in what is clear', 'image-compare', { a: await clear(1), b: await clear(0.3), how: 'diff', t: 8 }, '"Pixels that differ":"100%"');
     await refuses('A damaged GIF', async () => call('gif-frames', { f: L.file((await L.bytesOf(await sample('gif'))).slice(0, 5), 'x.gif'), step: 1 }));
+    const shots = await Promise.all(['#204060', '#a03020', '#308040'].map((c, i) => L.encode(L.canvas(200, 100, c), 'png', 100, `s${i}`))), moving = async (o) => { const f = await call('gif-maker', { f: shots, w: 200, ...o }); return { l: await L.gifFrames(f), f }; };
+    await is('Own times in a GIF, forwards and back', moving({ d: 100, times: '1: 1000, last: 2500 ms', back: true }).then((r) => r.l.map((x) => x.delay).join()), '1000,100,2500,100');
+    await is('Text at the top of a GIF', moving({ t: 'Hello', pos: 't', c: '#ffffff' }).then((r) => r.l.map(({ canvas: c }) => [[0, 50], [50, 50]].map(([y, high]) => { const d = L.g2d(c).getImageData(0, y, 200, high).data; let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] > 220 && d[k + 1] > 220 && d[k + 2] > 220) n++; return n > 20; }).join()).join(' ')), 'true,false true,false true,false');
+    const sky = await L.encode((() => { const c = L.canvas(200, 100), g = c.getContext('2d'), k = g.createLinearGradient(0, 0, 200, 100); k.addColorStop(0, '#102040'); k.addColorStop(1, '#ffd080'); g.fillStyle = k; g.fillRect(0, 0, 200, 100); return c; })(), 'png', 100, 'sky');
+    await is('A GIF with 8 colours', Promise.all(['256', '8'].map((colors) => moving({ f: [sky, sky], colors }))).then(([a, b]) => { const d = L.g2d(b.l[0].canvas).getImageData(0, 0, 200, 100).data, seen = new Set(); for (let k = 0; k < d.length; k += 4) seen.add(`${d[k]},${d[k + 1]},${d[k + 2]}`); return `${seen.size <= 8} ${b.f.size * 2 < a.f.size}`; }), 'true true');
+    for (const times of ['4: 100', '0: 100', '1000', '2: 5']) await refuses(`Times of a GIF: ${times}`, () => moving({ times }));
     await is('A moving picture by its ending', L.gifFrames(L.file(await sample('png'), 'x.apng')).then((l) => l.length), 1);
     const { keys } = await import('/studios/layers.js'), pad = L.h('div', {}), done = []; for (const n of [1, 2]) keys(pad, { undo: () => done.push(n) }, {}); const press = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }), key = pad.appendChild(L.h('b')); key.dispatchEvent(press); await is('One undo for one key', done.join(), '2');
   }
