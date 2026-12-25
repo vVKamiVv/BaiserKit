@@ -4,6 +4,21 @@ What changed in each release, grouped by type as in [Keep a Changelog](https://k
 numbers don't strictly follow [Semantic Versioning](https://semver.org): a patch release (the last number) can add small
 features too.
 
+## Unreleased
+
+### Added
+
+- **OG Image Maker:** you can choose which part of your picture stays, put the words at the top or bottom, and leave out
+  the short line above the title. Before, wide pictures always lost their sides, and the words could cover a face.
+
+### Fixed
+
+- **Command line:** Find & Replace, Meme Generator and OG Image Maker put their sample text into the result when you left
+  a text out. Find & Replace, for example, wrote "cat" for every word it found. Now the text stays empty, so Find &
+  Replace without `--to` removes the words. `kit help <tool>` still shows the sample text.
+- **OG Image Maker:** without a site, the code for your page says `YOUR-SITE` where your address belongs, and a message
+  tells you to replace it. Before, the address was broken.
+
 ## v0.1.2 — 2026-12-24
 
 ### Added

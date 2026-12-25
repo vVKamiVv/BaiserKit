@@ -70,6 +70,9 @@ async function commands() {
   if (mark) { for (const [n, z] of [['near.txt', 1], ['far.txt', 3]]) { writeFileSync(at(n), n); writeFileSync(`${at(n)}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=${z}\r\n`); }
     await says('the strictest mark of all files', ['run', 'zip-tool', 'near.txt', 'far.txt', '--mode', 'in', '-o', 'marks'], 0, () => /ZoneId=3/.test(readFileSync(`${at('marks', readdirSync(at('marks'))[0])}:Zone.Identifier`, 'utf8'))); }
   await says('a text that is left empty on purpose', ['run', 'hash-generator', '--text', '', '-j'], 0, (r) => Object.values(JSON.parse(r.out).results[0].value).includes(createHash('sha256').update('').digest('hex')));
+  await says('no sample text in a result', ['run', 'find-replace', '--text', 'my dog', '--find', 'dog'], 0, (r) => r.out === 'my' && /1 removed/.test(r.err));
+  await says('no sample text in a picture\'s page', ['run', 'og-image-maker', '--t', 'Hi', '-o', 'og'], 0, (r) => { const s = readFileSync(at('og', 'head.html'), 'utf8'); return !/example|Notes|description/.test(s) && s.includes('"https://YOUR-SITE/og-image.png"') && /No site was given/.test(r.err); });
+  await says('the help still shows the sample text', ['help', 'find-replace'], 0, (r) => /--to .*for example "cat"\. Without it, empty\r?$/m.test(r.out));
   mkdirSync(at('busy', 'b.txt'), { recursive: true }); writeFileSync(at('busy', 'a.txt'), 'mine'); writeFileSync(at('two.zip'), zipSync({ 'a.txt': Buffer.from('new'), 'b.txt': Buffer.from('new') }));
   await says('a file that can\'t be replaced', ['run', 'zip-tool', 'two.zip', '--mode', 'out', '-o', 'busy', '-f'], 2, (r) => !/\n\s+at /.test(r.err) && readdirSync(at('busy')).join() === 'a.txt,b.txt');
   await says('a text that looks like an option', ['run', 'hash-generator', '--text', '-c', '-j'], 0, (r) => Object.values(JSON.parse(r.out).results[0].value).includes(createHash('sha256').update('-c').digest('hex')));

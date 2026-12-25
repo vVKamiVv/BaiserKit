@@ -75,8 +75,8 @@ T('smart-quotes', 'Smart Quotes to Straight', 'Swap curly quotes for straight on
 T('find-replace', 'Find & Replace', 'Replace text, with regular expressions if you want', async (s, v) => {
   if (!v.find) return s;
   const r = await regex('replace', `${v.word ? '\\b(?:' : ''}${v.re ? v.find : reEscape(v.find)}${v.word ? ')\\b' : ''}`, `g${v.cs ? '' : 'i'}${v.re ? 'm' : ''}`, s, v.re ? v.to.replace(/\\n/g, '\n').replace(/\\t/g, '\t') : v.to.replace(/\$/g, '$$$$'));
-  return parts(code(r.text), `${r.count} replaced`);
-}, SAMPLE, { find: text('Find', 'fox'), to: text('Replace with', '', { def: 'cat' }), cs: check('Case matters'), word: check('Whole words only'), re: check('Regular expression') });
+  return parts(code(r.text), `${r.count} ${v.to ? 'replaced' : 'removed'}`);
+}, SAMPLE, { find: text('Find', 'fox'), to: text('Replace with', '', { def: 'cat', demo: true }), cs: check('Case matters'), word: check('Whole words only'), re: check('Regular expression') });
 
 /* ---------- extracting ---------- */
 const X = (id, name, desc, re, ex, map = (x) => x) => T(id, name, desc, (s, v) => { let l = (s.match(re) ?? []).map(map).filter(Boolean); if (v.uniq) l = [...new Set(l)]; if (v.sort) l.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })); return l.length ? parts(code(l.join('\n')), `${l.length} found`) : 'None found'; }, ex, { uniq: check('No duplicates', true), sort: check('Sort') });

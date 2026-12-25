@@ -78,6 +78,17 @@
   add('Photo details are gone', !/TestMaker/.test(bytes) && !(await (await import('/meta.js')).readMeta(clean)).gps, 'the camera name is still in the file');
   const before = await L.loadImage(await sample('jpg')), after = await L.loadImage(clean);
   add('The photo still stands upright', before.width === after.width && before.height === after.height, `${before.width}×${before.height} became ${after.width}×${after.height}`);
+  { // A link picture: which part of a red, green and blue striped picture stays, and where the words are.
+    const og = async (v) => L.loadImage(filesOf(await call('og-image-maker', v)).find((f) => f.name.endsWith('.png'))), dot = (c, x, y) => [...L.g2d(c).getImageData(x, y, 1, 1).data].slice(0, 3).join();
+    const stripes = (w, ht) => { const c = L.canvas(w, ht), g = c.getContext('2d'); ['#ff0000', '#00ff00', '#0000ff'].forEach((x, i) => { g.fillStyle = x; if (w > ht) g.fillRect((i * w) / 3, 0, w / 3, ht); else g.fillRect(0, (i * ht) / 3, w, ht / 3); }); return L.encode(c, 'png', 100, 'stripes'); }, wide = await stripes(1890, 630), tall = await stripes(540, 1890);
+    const kept = async (pic, k) => { const l = []; for (const p of [0, 50, 100]) l.push(dot(await og({ look: 'photo', pic, [k]: p }), 930, 315)); return l.join(' '); };
+    await is('Link picture: the picture moves sideways', kept(wide, 'x'), '255,0,0 0,255,0 0,0,255'); await is('Link picture: the picture moves up and down', kept(tall, 'y'), '255,0,0 0,255,0 0,0,255');
+    const rows = (c, from = 0, to = 630) => { const { data: d } = L.g2d(c).getImageData(0, from, 660, to - from), l = []; for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 128) l.push(from + Math.floor(i / 4 / 660)); return l.length ? [l[0], l.at(-1)] : []; };
+    const long = { a: '#000000', b: '#ff0000', look: 'center', t: 'A very long title that needs a lot of room '.repeat(4), sub: 'Two lines of smaller words below it '.repeat(5) }, at = async (v) => rows(await og({ ...long, site: '', ...v })), [top, mid, low] = [await at({ at: 'top' }), await at({}), await at({ at: 'low' })];
+    add('Link picture: words at the top, in the middle, at the bottom', top[0] >= 86 && top[0] < mid[0] && mid[0] < low[0] && top[1] < mid[1] && mid[1] < low[1] && low[1] < 580, [top, mid, low]);
+    const full = await og({ ...long, at: 'low' }); add('Link picture: words at the bottom stay above the site', !rows(full, 532, 552).length && rows(full, 552).length === 2, [rows(full, 532, 552), rows(full, 552)]);
+    await is('Link picture: with and without the short line', Promise.all([true, false].map((line) => og({ a: '#000000', b: '#ff0000', at: 'top', line }).then((c) => dot(c, 100, 63)))).then((l) => l.join(' ')), '255,0,0 0,0,0');
+  }
 
   /* ---------- PDF ---------- */
   const pdf = await sample('pdf'), has = async (f, s, pw) => (await pdfText(f, pw)).text.includes(s), first = async (id, v) => filesOf(await call(id, { file: pdf, ...v }))[0];

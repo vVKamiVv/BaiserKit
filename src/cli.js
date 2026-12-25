@@ -29,10 +29,11 @@ export function help(id) {
     !isFile(d) && d.min !== undefined && (d.max === undefined ? `from ${d.min}` : `${d.min} to ${d.max}`),
     d.t === 'pick' && (d.from ? 'depends on your data' : d.options.map(([v, l]) => (v === '' ? `"" (${l})` : String(v) === l ? l : `${v} (${l})`)).join(', ')),
     d.t === 'rects' && `in pixels, or all four with %${d.multi ? '. May be given several times' : ''}`,
-    d.t === 'span' && 'for example 0:05-1:20. Without it, everything'].filter(Boolean).join('. ');
+    d.t === 'span' && 'for example 0:05-1:20. Without it, everything',
+    d.demo && `for example "${d.def}". Without it, empty`].filter(Boolean).join('. ');
   // An example stands in for a text that is left out. For a long text it doesn't, so it is shown on its own.
   const sample = (d) => { const l = d.t === 'area' && !d.def && d.ex ? d.ex.replace(/\n$/, '').split('\n') : [], pad = `\n${' '.repeat(35)}`; return l.length ? `${pad}For example:${l.slice(0, 8).map((x) => `${pad}  ${x.length > 100 ? `${x.slice(0, 99)}…` : x}`).join('')}${l.length > 8 ? `${pad}  …` : ''}` : ''; };
-  const usual = (d) => (d.t === 'check' ? (d.def ? 'yes' : 'no') : d.t === 'pick' ? (d.from ? '' : first(d)) : d.t === 'rects' ? '' : d.def || (d.t === 'text' && d.ex) || (d.def ?? ''));
+  const usual = (d) => (d.t === 'check' ? (d.def ? 'yes' : 'no') : d.t === 'pick' ? (d.from ? '' : first(d)) : d.t === 'rects' || d.demo ? '' : d.def || (d.t === 'text' && d.ex) || (d.def ?? ''));
   return `${t.name}: ${t.desc}\n\n${Object.entries(t.fields).map(([k, d]) => `${`  --${k} ${KIND[d.t]}`.padEnd(32)} ${about(d)}${usual(d) === '' ? '' : ` [${usual(d)}]`}${typeof d.hint === 'string' ? `. ${d.hint}` : ''}${sample(d)}`).join('\n')}\n\nThe label works as a name too: --${slug(Object.values(t.fields)[0]?.label ?? 'name')}`;
 }
 
@@ -80,7 +81,8 @@ async function values(tool, given, files, remarks) {
   const v = {}, late = [], bad = (k, raw) => { throw new Wrong(`--${k} (${tool.fields[k].label}) can't be "${raw}". Try: kit help ${tool.id}`); };
   const make = {
     file: (d, raw, k) => files[k]?.[0] ?? null, files: (d, raw, k) => files[k] ?? [],
-    text: (d, raw) => raw ?? (d.def || d.ex), area: (d, raw) => raw ?? (d.def || d.ex), pass: (d, raw) => raw ?? '', pages: (d, raw) => raw ?? d.def,
+    // demo: the window starts with this text, where you see it. Here it would end up in the result unseen.
+    text: (d, raw) => raw ?? (d.demo ? '' : d.def || d.ex), area: (d, raw) => raw ?? (d.def || d.ex), pass: (d, raw) => raw ?? '', pages: (d, raw) => raw ?? d.def,
     num: (d, raw, k) => { if (raw === undefined) return d.def ?? NaN; if (raw.trim() === '') return NaN; if (!Number.isFinite(+raw)) bad(k, raw); return +raw; },
     range: (d, raw, k) => { const n = +(raw ?? d.def); if (raw?.trim() === '' || !(n >= d.min && n <= d.max)) bad(k, raw); return n; },
     check: (d, raw, k) => { if (raw !== undefined && !YES.test(raw) && !NO.test(raw)) bad(k, raw); return raw === undefined ? d.def : YES.test(raw); },
