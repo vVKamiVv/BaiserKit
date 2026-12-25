@@ -4,7 +4,7 @@ What changed in each release, grouped by type as in [Keep a Changelog](https://k
 numbers don't strictly follow [Semantic Versioning](https://semver.org): a patch release (the last number) can add small
 features too.
 
-## Unreleased
+## v0.1.3 — 2026-12-25
 
 ### Added
 
@@ -17,7 +17,7 @@ features too.
   a text out. Find & Replace, for example, wrote "cat" for every word it found. Now the text stays empty, so Find &
   Replace without `--to` removes the words. `kit help <tool>` still shows the sample text.
 - **OG Image Maker:** without a site, the code for your page says `YOUR-SITE` where your address belongs, and a message
-  tells you to replace it. Before, the address was broken.
+  tells you to replace it. A site that starts with `https://` or ends with `/` works too. Before, both broke the address.
 
 ## v0.1.2 — 2026-12-24
 

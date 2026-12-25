@@ -31,7 +31,7 @@ body:
     attributes:
       label: Version
       description: Right-click BaiserKit.exe, choose Properties, then Details.
-      placeholder: 0.1.2
+      placeholder: 0.1.3
     validations:
       required: true
   - type: dropdown
