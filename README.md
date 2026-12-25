@@ -2,6 +2,8 @@
 
 <p align="center"><b>585 tools for your files in one Windows app. None of them can go online.</b></p>
 
+<p align="center"><a href="https://vvkamivv.github.io/BaiserKit/">Website</a></p>
+
 <p align="center">
   <img alt="Tools: 585" src="https://img.shields.io/badge/tools-585-e5c07b?style=flat-square&labelColor=0b0e1a">
   <img alt="System: Windows" src="https://img.shields.io/badge/system-Windows-d92b6b?style=flat-square&labelColor=0b0e1a">

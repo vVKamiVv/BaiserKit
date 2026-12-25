@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BaiserKit: 585 file tools in one Windows app</title>
+<meta name="claude:search" content="Website for BaiserKit, a Windows app with 585 offline tools for pictures, PDF, tables, text, sound, video and files. A file name goes through a transformation scene, five full-screen cards turn files into other files while the page scrolls, and a draw of ten tool cards lights up a map of all 585 tools.">
+<meta name="theme-color" content="#05060b">
+<meta name="description" content="BaiserKit is one Windows app with 585 tools that change, combine, check and repair files. It is free, and none of the tools can go online.">
+<link rel="icon" href="./media/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!--fonts--><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@600;900&text=%E3%82%BC%E3%83%99%E3%83%BC%E4%BA%A4%E5%85%A8%E5%85%B7%E5%95%86%E5%A4%89%E5%BD%A9%E6%8A%80%E6%8E%A2%E6%96%87%E6%96%AD%E6%98%A0%E6%9B%B8%E6%B8%A1%E7%94%BB%E7%BD%AE%E8%94%B5%E8%A1%A8%E8%A3%85%E8%BA%AB%E9%8D%B5%E9%96%8B%E9%A0%860123456789&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./baiser.css">
+<link rel="stylesheet" href="./site.css">
+<script>
+  /* Movement is only switched on here. Without this line, or with reduced motion, the page lies still and shows everything. */
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("motion");
+</script>
+</head>
+<body>
+<a class="skip" href="#tools">Skip to the tools</a>
+<canvas id="sky" aria-hidden="true"></canvas>
+<canvas id="fx" aria-hidden="true"></canvas>
+<div class="night" id="night" aria-hidden="true"></div>
+<header class="top">
+  <a class="brand" href="#top"><span class="jp" lang="ja" aria-hidden="true">ベーゼ</span><span><i>BaiserKit</i></span></a>
+  <nav class="pills" aria-label="Main">
+    <a class="pill" href="#app">The app</a>
+    <a class="pill" href="#tools">Tools</a>
+    <a class="pill" href="https://github.com/vVKamiVv/BaiserKit">GitHub ↗</a>
+    <a class="pill go" href="#get">Get it</a>
+  </nav>
+</header>
+
+<main>
+  <!-- 変身: a file name changes its ending -->
+  <section class="stage" id="top">
+    <div class="intro">
+      <h1>Every file has another form.</h1>
+      <p class="lead">BaiserKit is one Windows app with 585 tools that change, combine, check and repair files. It is free, and none of the tools can go online.</p>
+    </div>
+    <button type="button" class="name" id="name" aria-label="Transform the next file"><span id="stem">holiday</span><span class="ext old" id="ext">.heic</span></button>
+    <div class="did">
+      <span class="kan" id="kan" lang="ja" aria-hidden="true">画</span>
+      <div aria-live="polite"><b id="tool">HEIC to JPG</b><span id="does">Turn HEIC pictures into JPG</span></div>
+      <div class="acts">
+        <button type="button" class="btn" id="next">Transform the next file</button>
+        <button type="button" class="btn quiet" id="own">Use a file from this computer</button>
+        <input type="file" id="file" hidden>
+      </div>
+    </div>
+  </section>
+
+  <!-- Five files, each before and after one tool. Scrolling pulls the slanted edge across. -->
+  <section class="turn" id="t1"><div class="pin">
+    <article class="form" style="--b:#080a12;--f:#eef1f8;--k:#d92b6b">
+      <div><p class="kan" lang="ja" aria-hidden="true">画</p><h2>A picture</h2><p>A screenshot of the app.</p></div>
+      <div><img src="./media/home.webp" width="2040" height="1275" alt="The start page of BaiserKit: a place to drop a file, tools to start with and the list of groups"></div>
+    </article>
+    <article class="form to" style="--b:#d92b6b;--f:#fff;--k:#080a12">
+      <div><p class="kan" lang="ja" aria-hidden="true">画</p><h2>Halftone Generator</h2><p>The same picture as printed dots.</p></div>
+      <div><canvas id="dots" width="2040" height="1275" role="img" aria-label="The same screenshot made of dots"></canvas></div>
+    </article><i class="edge"></i></div></section>
+
+  <section class="turn rev" id="t2"><div class="pin">
+    <article class="form" style="--b:#c9d1e6;--f:#080a12;--k:#080a12">
+      <div><p class="kan" lang="ja" aria-hidden="true">表</p><h2>A table</h2><p>Six rows of text, separated by commas.</p></div>
+      <div><p class="file">orders.csv</p><pre>item,sales
+Notebook,184
+Pencil,96
+Ink,142
+Ruler,58
+Eraser,77
+Folder,121</pre></div>
+    </article>
+    <article class="form to" style="--b:#e5c07b;--f:#080a12;--k:#080a12">
+      <div><p class="kan" lang="ja" aria-hidden="true">表</p><h2>CSV Chart</h2><p>The same six rows as bars.</p></div>
+      <div><p class="file">chart.png</p><svg class="sheet-chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 420" width="860" height="420" font-family="'Space Grotesk','Segoe UI',sans-serif" font-size="12" role="img" aria-label="Bars, sum of sales by item: Notebook 184, Pencil 96, Ink 142, Ruler 58, Eraser 77, Folder 121"><rect width="860" height="420" fill="#ffffff"/><text x="62" y="24" font-size="16" font-weight="700" fill="#111114">Sum of sales by item</text><line x1="62" x2="842" y1="368" y2="368" stroke="#8a8892"/><text x="54" y="372" text-anchor="end" fill="#56555d">0</text><line x1="62" x2="842" y1="286.5" y2="286.5" stroke="#e4e1da"/><text x="54" y="290.5" text-anchor="end" fill="#56555d">50</text><line x1="62" x2="842" y1="205" y2="205" stroke="#e4e1da"/><text x="54" y="209" text-anchor="end" fill="#56555d">100</text><line x1="62" x2="842" y1="123.5" y2="123.5" stroke="#e4e1da"/><text x="54" y="127.5" text-anchor="end" fill="#56555d">150</text><line x1="62" x2="842" y1="42" y2="42" stroke="#e4e1da"/><text x="54" y="46" text-anchor="end" fill="#56555d">200</text><text x="127" y="388" text-anchor="middle" fill="#56555d">Notebook</text><text x="257" y="388" text-anchor="middle" fill="#56555d">Pencil</text><text x="387" y="388" text-anchor="middle" fill="#56555d">Ink</text><text x="517" y="388" text-anchor="middle" fill="#56555d">Ruler</text><text x="647" y="388" text-anchor="middle" fill="#56555d">Eraser</text><text x="777" y="388" text-anchor="middle" fill="#56555d">Folder</text><rect x="80.2" y="68.1" width="93.6" height="299.9" fill="#d92b6b"><title>Notebook: 184</title></rect><rect x="210.2" y="211.5" width="93.6" height="156.5" fill="#d92b6b"><title>Pencil: 96</title></rect><rect x="340.2" y="136.5" width="93.6" height="231.5" fill="#d92b6b"><title>Ink: 142</title></rect><rect x="470.2" y="273.5" width="93.6" height="94.5" fill="#d92b6b"><title>Ruler: 58</title></rect><rect x="600.2" y="242.5" width="93.6" height="125.5" fill="#d92b6b"><title>Eraser: 77</title></rect><rect x="730.2" y="170.8" width="93.6" height="197.2" fill="#d92b6b"><title>Folder: 121</title></rect></svg></div>
+    </article><i class="edge"></i></div></section>
+
+  <section class="turn" id="t3"><div class="pin">
+    <article class="form" style="--b:#111114;--f:#f4f1ea;--k:#e5c07b">
+      <div><p class="kan" lang="ja" aria-hidden="true">書</p><h2>Notes</h2><p>Plain text with a few marks for headings and lists.</p></div>
+      <div><p class="file">notes.md</p><pre># Release notes
+
+BaiserKit **0.1.2** is out.
+
+- 585 tools in twelve groups
+- Two looks: *Nocturne* and *Paper*
+- No installer, no account</pre></div>
+    </article>
+    <article class="form to" style="--b:#f4f1ea;--f:#111114;--k:#d92b6b">
+      <div><p class="kan" lang="ja" aria-hidden="true">書</p><h2>Markdown to PDF</h2><p>The marks become type, and the text becomes a page.</p></div>
+      <div><div class="sheet"><h3>Release notes</h3><p>BaiserKit <strong>0.1.2</strong> is out.</p><ul><li>585 tools in twelve groups</li><li>Two looks: <em>Nocturne</em> and <em>Paper</em></li><li>No installer, no account</li></ul></div></div>
+    </article><i class="edge"></i></div></section>
+
+  <section class="turn rev" id="t4"><div class="pin">
+    <article class="form" style="--b:#e5c07b;--f:#080a12;--k:#080a12">
+      <div><p class="kan" lang="ja" aria-hidden="true">技</p><h2>A query</h2><p>Correct, and hard to read.</p></div>
+      <div><p class="file">query.sql</p><pre>select name, kind, does from tools where opens = 'pdf' and online = false order by name limit 5</pre></div>
+    </article>
+    <article class="form to" style="--b:#080a12;--f:#eef1f8;--k:#f2619a">
+      <div><p class="kan" lang="ja" aria-hidden="true">技</p><h2>SQL Formatter</h2><p>The same query, laid out line by line.</p></div>
+      <div><p class="file">query.sql</p><pre class="sql"><b>SELECT</b>
+  name,
+  kind,
+  does
+<b>FROM</b>
+  tools
+<b>WHERE</b>
+  opens = <i>'pdf'</i>
+  <b>AND</b> online = <b>FALSE</b>
+<b>ORDER BY</b>
+  name
+<b>LIMIT</b>
+  <i>5</i></pre></div>
+    </article><i class="edge"></i></div></section>
+
+  <section class="turn" id="t5"><div class="pin">
+    <article class="form" style="--b:#d92b6b;--f:#fff;--k:#080a12">
+      <div><p class="kan" lang="ja" aria-hidden="true">鍵</p><h2>A sentence</h2><p>Any text works. It stays on this page.</p></div>
+      <div><label for="words" class="file">Text</label><input id="words" maxlength="80" autocomplete="off" value="Meet at the library, 8 PM"></div>
+    </article>
+    <article class="form to" style="--b:#c9d1e6;--f:#080a12;--k:#080a12">
+      <div><p class="kan" lang="ja" aria-hidden="true">鍵</p><h2>Hash Generator</h2><p>Its SHA-256 fingerprint. One changed letter changes all of it.</p></div>
+      <div><p class="file">SHA-256</p><output class="hash" id="hash" for="words">72b53359 d6d8cb76 bb4a2350 d31e9a10 5a9424e1 40daa020 89073c3b e8708657</output></div>
+    </article><i class="edge"></i></div></section>
+
+  <!-- The app -->
+  <section class="band" id="app">
+    <h2 class="head2">One window for all of it.</h2>
+    <div class="ways" id="ways">
+      <ul>
+        <li><button type="button" class="on"><span class="kan" lang="ja" aria-hidden="true">置</span><b>Drop a file</b></button><p>The start page answers with the tools that open it.</p></li>
+        <li><button type="button"><span class="kan" lang="ja" aria-hidden="true">探</span><b>Or press Ctrl+K</b></button><p>Typing what should happen finds the tool. The same keys work on this page.</p></li>
+        <li><button type="button"><span class="kan" lang="ja" aria-hidden="true">渡</span><b>Pass the result on</b></button><p>“Use in…” opens a result in the next tool. Nothing has to be saved in between.</p></li>
+        <li><button type="button"><span class="kan" lang="ja" aria-hidden="true">順</span><b>Keep it as a recipe</b></button><p>Several tools in a row, run over many files or a whole folder. The original files stay as they are.</p></li>
+        <li><button type="button"><span class="kan" lang="ja" aria-hidden="true">装</span><b>Pick a look</b></button><p>Nocturne is dark, Paper is light.</p></li>
+      </ul>
+      <figure class="cut screen" id="screen">
+        <img class="on" src="./media/drop.webp" width="2040" height="1275" alt="The start page after orders.csv was dropped: CSV Studio, CSV Analyzer, CSV Cleaner, CSV Chart and more">
+        <img src="./media/search.webp" width="2040" height="1275" loading="lazy" alt="The search with the word compress: Compress PDF, Compress Video, Batch Compress, Image Compressor and more">
+        <img src="./media/use-in.webp" width="2040" height="1275" loading="lazy" alt="The list that opens under Use in, with JSON Studio, JSON to CSV, JSON to SQL and more">
+        <img src="./media/recipes.webp" width="2040" height="1275" loading="lazy" alt="A recipe named Holiday photos with the steps HEIC to JPG, Batch Resize and Create ZIP">
+        <img src="./media/paper.webp" width="2040" height="1275" loading="lazy" alt="The start page in the light look, Paper">
+      </figure>
+    </div>
+  </section>
+
+  <!-- 断: nothing goes out -->
+  <section class="wall" id="offline">
+    <p class="kan in" lang="ja" aria-hidden="true">断</p>
+    <div class="outside" aria-hidden="true"><p class="kan" lang="ja">断</p></div><i class="line" id="line"></i>
+    <div class="say">
+      <h2>None of the tools can go online.</h2>
+      <p>The app looks up no addresses and refuses every request that leads out of it. Files stay on the PC they are on.</p>
+      <p>Only the updater can reach the internet. It asks GitHub for a new version, and only after it is told to look.</p>
+      <p class="throw"><button type="button" class="btn ink" id="throw">Send a star out</button><span id="out" aria-live="polite">0 of 0 stars got through.</span></p>
+    </div>
+  </section>
+
+  <!-- Ten at a time -->
+  <section class="hall" id="tools">
+    <div class="ask"><div><h2>585 tools.<br>Meet ten.</h2><p class="lead">Pictures, PDF, tables, code, text, sound and video. Every draw turns over ten more.</p></div>
+      <div class="acts"><button type="button" class="btn" id="draw">Draw ten</button><small id="met" aria-live="polite">0 of 585 met</small></div></div>
+    <ul class="ten" id="ten"></ul>
+  </section>
+  <section class="band" id="set">
+    <h2 class="head2">The full set.</h2>
+    <p class="lead">Every star is one tool. The ones already drawn are lit, and any of them can be found by name.</p>
+    <div class="seek"><label for="q">Find a tool<input id="q" type="search" autocomplete="off" placeholder="merge, hash, subtitles"></label><button type="button" class="btn quiet" id="all">Light all 585</button></div>
+    <p class="got" id="got" aria-live="polite">Pointing at a star shows its name.</p>
+    <ul class="book" id="groups"></ul>
+    <p class="key"><span style="color:#e5c07b"><i></i>Main tools of the project</span><span style="color:#f2619a"><i></i>Opens files</span><span style="color:#c9d1e6"><i></i>Works from typed text or values</span></p>
+  </section>
+
+  <!-- Without the window -->
+  <section class="band shell" id="shell">
+    <div><h2 class="head2">It also works with the window closed.</h2>
+      <p class="lead">Most tools run from a terminal or a script. The start page can also add an entry to the right-click menu of Windows, which opens any file or folder in BaiserKit.</p></div>
+    <pre class="term" id="term" tabindex="0" aria-label="Two example commands"><b>&gt;</b> <span class="type">.\kit list subtitle</span>
+<span class="reply list"><i>add-caption</i> <i>Add Caption</i> <i>A line of text above or below the picture</i> <i>subtitle-converter</i> <i>Subtitle Converter</i> <i>SRT, VTT and ASS into each other, and the timing moved or stretched</i> <i>subtitle-burn</i> <i>Burn In Subtitles</i> <i>Writes subtitles into the picture of a video, so that every player shows them</i></span>
+<b>&gt;</b> <span class="type">.\kit run jpg-to-webp C:\Photos -o C:\Small</span>
+<span class="reply">Saved in C:\Small</span></pre>
+  </section>
+
+  <!-- 開 -->
+  <section class="open" id="get">
+    <p class="kan" lang="ja" aria-hidden="true">開</p>
+    <div>
+      <h2>Unzip it and start.</h2>
+      <p>For Windows 10 and 11, 64-bit. There is no installer, no account and no advertising.</p>
+      <a class="btn ink" id="download" href="https://github.com/vVKamiVv/BaiserKit/releases/latest">Get BaiserKit 0.1.2</a>
+      <small>ZIP, about 210 MB</small>
+    </div>
+    <ol>
+      <li><span>On the release page, download the file that ends in <code>-windows-x64.zip</code>.</span></li>
+      <li><span>Right-click it, choose <strong>Extract All</strong>, and start <strong>BaiserKit.exe</strong> in the new folder.</span></li>
+      <li><span>Windows may show a warning, because the app has no digital signature. <strong>More info</strong> and then <strong>Run anyway</strong> starts it.</span></li>
+    </ol>
+  </section>
+</main>
+
+<div class="flash" id="flash" lang="ja" aria-hidden="true"></div>
+<div class="catch" id="catch" aria-hidden="true"><b lang="ja">変</b><span>Let go to transform it</span></div>
+
+<footer class="foot">
+  <a class="btn quiet" href="https://vvkamivv.github.io/">TruEKami, the hub</a>
+  <div><a href="https://github.com/vVKamiVv/BaiserKit">Source on GitHub</a><a href="https://github.com/vVKamiVv/BaiserKit/blob/main/CHANGELOG.md">What changed</a><a href="https://github.com/vVKamiVv/BaiserKit/issues">Report a problem</a></div>
+  <p>The idea, and much of the tool list, comes from the website <a href="https://jellykit.site/">Jellykit</a>. BaiserKit has its own code, texts and design, and isn't connected with it. MIT licence.</p>
+</footer>
+<script src="./effects.js"></script>
+<script type="module" src="./site.js"></script>
+</body>
+</html>

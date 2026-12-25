@@ -1,0 +1,163 @@
+/* ==========================================================================
+   The Baiser line: shared look, taken from the TruEKami hub.
+   Any Baiser site can load this file as it is.
+
+   What it keeps from the hub:
+   - Baiser Nocturne: near-black blue, gold lines, magenta marks, star white.
+   - Space Grotesk for words, Noto Serif JP for kanji, JetBrains Mono for chrome.
+   - One marker, the four-point star. One corner, cut at the top right.
+   - Title cards: a kanji the size of the card, cut in hard on --cut.
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+  --bg: #080a12;
+  --deep: #05060b;
+  --raised: #111524;
+  --card: linear-gradient(155deg, #181d34, #0b0d17);
+  --ink: #eef1f8;
+  --muted: #98a2b8;
+  --mag: #d92b6b;
+  --mag-text: #f2619a;
+  --gold: #e5c07b;
+  --white: #c9d1e6;
+  --paper: #f4f1ea;
+  --black: #111114;
+  --line: rgba(229, 192, 123, 0.34);
+  --soft: rgba(255, 255, 255, 0.11);
+  --sans: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --serif: "Noto Serif JP", "Yu Mincho", "Hiragino Mincho ProN", Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --cut: cubic-bezier(1, 0, 0.7, 1);
+  --out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --star: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  --slant: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { font-size: clamp(100%, 62.5% + 0.41666vw, 118.75%); scroll-behavior: smooth; scroll-padding-top: 5rem; scrollbar-color: #4a5273 var(--deep); }
+::selection { background: var(--mag); color: #fff; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.55 var(--sans); overflow-x: clip; }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1, h2, h3 { text-wrap: balance; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+code { font-family: var(--mono); font-size: 0.88em; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+/* a cut-out shape cuts the outline off too, so buttons with one carry it inside */
+.btn:focus-visible, .pill:focus-visible { outline: 2px solid var(--gold); outline-offset: -5px; }
+.btn:not(.quiet):focus-visible, .pill.go:focus-visible { outline-color: var(--bg); }
+.skip { position: fixed; z-index: 40; left: 1rem; top: 0; translate: 0 -110%; padding: 0.9rem 1.3rem; background: var(--gold); color: var(--bg); font-weight: 700; }
+.skip:focus { translate: 0 0.6rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[hidden] { display: none !important; }
+
+/* Header: the hub's bar, with BMP's own icon in it */
+.top { display: flex; align-items: center; gap: 1.25rem; height: 4rem; padding: 0 max(1.75rem, env(safe-area-inset-right)) 0 max(1.75rem, env(safe-area-inset-left)); background: rgba(5, 6, 11, 0.94); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 0.7rem; text-decoration: none; font-weight: 700; font-size: 1.06rem; letter-spacing: -0.01em; }
+.brand img { width: 36px; height: 36px; }
+.brand i { font-style: normal; color: var(--gold); }
+.pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; margin-left: auto; }
+.pill { display: inline-flex; align-items: center; min-height: 40px; padding: 0 1.05rem; clip-path: var(--slant); background: var(--raised); border: 0; font: 500 0.78rem/1 var(--mono); text-decoration: none; cursor: pointer; }
+.pill:hover { background: #1c2340; }
+/* the button that stops everything that moves by itself: two bars, or a triangle once it is pressed */
+.hold { gap: 0.7rem; }
+.hold i { flex: none; width: 0.72rem; height: 0.78rem; background: linear-gradient(90deg, currentColor 34%, transparent 34% 66%, currentColor 66%); }
+.hold.play i { background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.pill.go { background: var(--gold); color: var(--bg); font-weight: 700; }
+.pill.go:hover { background: #f1d397; }
+
+/* Buttons, slanted like the ones in the app */
+.btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem; min-height: 50px; padding: 0 1.7rem; clip-path: var(--slant); border: 0; background: var(--gold); color: var(--bg); font: 700 0.95rem/1.2 var(--sans); text-decoration: none; cursor: pointer; transition: filter 0.14s; }
+.btn:hover { filter: brightness(1.12); }
+.btn.quiet { background: rgba(229, 192, 123, 0.13); color: var(--ink); }
+.btn.quiet:hover { background: rgba(217, 43, 107, 0.34); filter: none; }
+
+/* a light runs over it once when the pointer arrives */
+.btn::before { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 32%, rgba(255, 255, 255, 0.6) 50%, transparent 68%); translate: -110% 0; pointer-events: none; }
+.btn.quiet::before { opacity: 0.3; }
+:root:not(.still) .btn:hover::before { translate: 110% 0; transition: translate 0.6s var(--out); }
+
+/* The cut corner, with its edge drawn in */
+.cut { --c: 26px; position: relative; border: 1px solid var(--line); background: var(--card); clip-path: polygon(0 0, calc(100% - var(--c)) 0, 100% var(--c), 100% 100%, 0 100%); }
+.cut::after { content: ""; position: absolute; top: -1px; right: -1px; width: var(--c); height: var(--c); pointer-events: none; background: linear-gradient(to top right, transparent calc(50% - 0.8px), var(--edge, #a68c5d) calc(50% - 0.8px) calc(50% + 0.8px), transparent calc(50% + 0.8px)); }
+.shot { --edge: #a68c5d; padding: 0; background: var(--deep); }
+.shot img { width: 100%; }
+
+.star { display: inline-block; width: 0.8em; height: 0.8em; flex: none; background: var(--gold); clip-path: var(--star); }
+.star.m { background: var(--mag-text); }
+.star.w { background: var(--white); }
+.kan { font-family: var(--serif); font-weight: 900; line-height: 1; }
+.tate { writing-mode: vertical-rl; font: 600 1.02rem/1 var(--serif); letter-spacing: 0.28em; }
+
+.big { font-weight: 700; font-size: clamp(2.2rem, 5.1vw, 4.4rem); line-height: 1; letter-spacing: -0.035em; text-transform: uppercase; }
+.big em { font-style: normal; color: var(--mag); }
+
+/* The falling sky: a canvas behind everything */
+#sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+
+/* Short effects, over everything but the header (effects.js). The header, the rail and this stay where they are
+   while one card is cut in over another. */
+#fx { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 17; pointer-events: none; view-transition-name: fx; }
+.top { view-transition-name: top; }
+::view-transition { pointer-events: none; }
+::view-transition-group(*) { animation: none; }
+::view-transition-old(*), ::view-transition-new(*) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(fx), ::view-transition-old(top), ::view-transition-old(rail) { display: none; }
+
+/* A switch, as in BMP's settings window */
+.sw { position: relative; flex: none; width: 46px; height: 26px; border: 1px solid #5d6880; border-radius: 99px; background: var(--deep); transition: background 0.15s, border-color 0.15s; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #c5cad6; transition: transform 0.15s; }
+[aria-checked="true"] .sw, [aria-pressed="true"] .sw { background: var(--mag); border-color: var(--mag); }
+[aria-checked="true"] .sw::after, [aria-pressed="true"] .sw::after { transform: translateX(20px); background: #fff; }
+
+/* The theme editor, working */
+.te { display: grid; grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); gap: 1.5rem; align-items: stretch; }
+.te form { display: grid; gap: 0; align-content: start; border: 1px solid var(--soft); background: var(--raised); color: var(--ink); }
+.te .from { display: flex; gap: 0.6rem; padding: 0.9rem 1rem; border-bottom: 1px solid var(--soft); }
+.te .from button { flex: 1; min-height: 44px; padding: 0 0.6rem; border: 1px solid var(--soft); background: var(--deep); cursor: pointer; }
+.te .from button:hover { border-color: var(--gold); }
+.te label { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 50px; padding: 0 1rem; }
+.te input[type="color"] { width: 76px; height: 34px; padding: 4px; border: 1px solid #5d6880; background: var(--deep); cursor: pointer; }
+.te input[type="range"] { width: 50%; min-height: 44px; accent-color: var(--mag); }
+.te .warn { min-height: 4.6rem; padding: 0.7rem 1rem 0.9rem; border-top: 1px solid var(--soft); font-size: 0.9rem; color: var(--muted); }
+.te .warn.bad { color: #ffb3cd; }
+.mock { --r: 0px; position: relative; display: grid; grid-template: auto 1fr auto / 6.5rem minmax(0, 1fr); min-height: 20rem; background: var(--t-bg); color: var(--t-ink); border: 1px solid var(--soft); overflow: hidden; font-size: 0.86rem; }
+.mock > * { padding: 0.8rem; }
+.mock .m-top { grid-column: 1 / -1; display: flex; gap: 0.8rem; align-items: center; }
+.mock .m-top span { flex: 1; max-width: 17rem; margin-inline: auto; padding: 0.5rem 0.8rem; background: var(--t-surface); color: var(--t-quiet); border-radius: var(--r); }
+.mock ul { display: grid; gap: 0.35rem; align-content: start; }
+.mock li { padding: 0.45rem 0.55rem; border-radius: var(--r); color: var(--t-quiet); }
+.mock li:first-child { background: color-mix(in srgb, var(--t-accent) 26%, var(--t-surface)); color: var(--t-ink); }
+.mock .m-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1rem; align-items: center; }
+.mock .m-cover { aspect-ratio: 1; display: grid; place-items: center; background: var(--t-accent); color: var(--t-bg); border-radius: var(--r); font: 900 clamp(3rem, 7vw, 6.5rem)/1 var(--serif); }
+.mock .m-q { display: grid; gap: 0.45rem; }
+.mock .m-q p { padding: 0.5rem 0.65rem; background: var(--t-surface); border-radius: var(--r); }
+.mock small { display: block; font-size: 0.8rem; color: var(--t-quiet); }
+.mock .m-bar { grid-column: 1 / -1; position: relative; display: flex; align-items: center; gap: 0.9rem; background: var(--t-surface); }
+.mock .m-bar::before { content: ""; position: absolute; inset: 0 auto auto 0; width: 42%; height: 3px; background: var(--t-accent); }
+.mock .m-bar b { display: grid; place-items: center; width: 36px; height: 36px; background: var(--t-accent); color: var(--t-bg); border-radius: var(--r); }
+
+.foot { padding: 2.2rem max(1.75rem, 4vw); border-top: 1px solid var(--line); background: var(--deep); color: var(--muted); font-size: 0.9rem; }
+.foot div { display: flex; flex-wrap: wrap; gap: 0.3rem 1.5rem; margin-bottom: 1rem; color: var(--ink); }
+.foot a { display: inline-flex; align-items: center; min-height: 44px; }
+.foot p { max-width: 90ch; }
+
+@media (max-width: 900px) {
+  .hold { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+  .hold span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 760px) {
+  .top { gap: 0.6rem; padding: 0 1rem; }
+  .top .pill:not(.go, .hold) { display: none; }
+  .te { grid-template-columns: minmax(0, 1fr); }
+  .mock { grid-template-columns: 5.4rem minmax(0, 1fr); }
+}
+@media (max-width: 370px) {
+  .brand img { display: none; }
+  .brand { font-size: 0.98rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
